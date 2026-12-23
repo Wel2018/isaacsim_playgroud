@@ -1,0 +1,161 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    doc = "Franka 挑战场景：在 franka_cell 布局基础上为地面与方块启用 USD Physics（碰撞体、刚体、质量、摩擦材质），配合挑战指令演示运输滑落重抓与叠放随机偏移后的二次对齐。由 isaacsim_playgroud 以 sublayer 方式加载。"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "World"
+{
+    def PhysicsScene "PhysicsScene" (
+        doc = "挑战场景物理世界：Z 轴 -9.81m/s^2 重力，时间步由 Isaac Sim/Kit 主循环驱动。"
+    )
+    {
+        vector3f physics:gravityDirection = (0.0, 0.0, -1.0)
+        float physics:gravityMagnitude = 9.81
+        int physics:maxSimulationSteps = 120
+        bool physics:enableCCD = true
+    }
+
+    def Xform "PhysicsMaterials"
+    {
+        def Material "blockMaterial" (
+            doc = "方块物理材质：中等摩擦、几乎无弹性，便于滑落之后稳定停住并重新夹取。"
+        )
+        {
+            token outputs:surface.connect = </World/PhysicsMaterials/blockMaterial/previewSurface.outputs:surface>
+            float physics:dynamicFriction = 0.55
+            float physics:staticFriction = 0.65
+            float physics:restitution = 0.02
+
+            def Shader "previewSurface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.62, 0.62, 0.66)
+                float inputs:roughness = 0.55
+                token outputs:surface
+            }
+        }
+
+        def Material "groundMaterial" (
+            doc = "地面物理材质：高摩擦，防止滑落方块在地面持续滑行。"
+        )
+        {
+            float physics:dynamicFriction = 0.8
+            float physics:staticFriction = 0.9
+            float physics:restitution = 0.0
+        }
+    }
+
+    def Plane "ground" (
+        doc = "Z=0 静态碰撞地面（UsdGeomPlane 默认位于 XY 平面、法线 +Z）。"
+        prepend apiSchemas = ["PhysicsCollisionAPI"]
+    )
+    {
+        color3f[] primvars:displayColor = [(0.82, 0.83, 0.86)]
+        double3 xformOp:translate = (0.0, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        bool physics:collisionEnabled = true
+        token physics:approximation = "none"
+        rel physics:material = </World/PhysicsMaterials/groundMaterial>
+    }
+
+    def Xform "Franka" (
+        doc = "Franka 机械臂。引用 Isaac Sim 自带 USD；换机器时修改下面的绝对路径。"
+        references = @D:/wk/dev/nv/isaacsim_assets/Assets/Isaac/6.0/Isaac/Robots_Multiphysics/FrankaRobotics/FrankaPanda/franka/franka.usda@
+    )
+    {
+        double3 xformOp:translate = (0.0, 0.0, 0.0)
+        quatf xformOp:orient = (1.0, 0.0, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+    }
+
+    def Cube "block_a" (
+        doc = "A 位待搬运方块，边长 0.05m，中心 (0.55, 0.0, 0.025)，带碰撞/刚体/质量；挑战流程中会滑落并被重新夹取。"
+        prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsRigidBodyAPI", "PhysicsMassAPI", "PhysxCollisionAPI"]
+    )
+    {
+        double size = 0.05
+        color3f[] primvars:displayColor = [(1.0, 0.36, 0.18)]
+        double3 xformOp:translate = (0.55, 0.0, 0.025)
+        quatf xformOp:orient = (1.0, 0.0, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+
+        bool physics:rigidBodyEnabled = true
+        bool physics:kinematicEnabled = false
+        float physics:mass = 0.1
+        float physxCollision:contactOffset = 0.002
+        float physxCollision:restOffset = 0.0
+        bool physics:collisionEnabled = true
+        token physics:approximation = "convexHull"
+        rel physics:material = </World/PhysicsMaterials/blockMaterial>
+    }
+
+    def Cube "block_b" (
+        doc = "B 位基座方块，边长 0.05m，中心 (0.55, 0.25, 0.025)，带碰撞/刚体/质量；A 最终对齐后中心高度 0.075m。"
+        prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsRigidBodyAPI", "PhysicsMassAPI", "PhysxCollisionAPI"]
+    )
+    {
+        double size = 0.05
+        color3f[] primvars:displayColor = [(0.18, 0.48, 1.0)]
+        double3 xformOp:translate = (0.55, 0.25, 0.025)
+        quatf xformOp:orient = (1.0, 0.0, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+
+        bool physics:rigidBodyEnabled = true
+        bool physics:kinematicEnabled = false
+        float physics:mass = 0.1
+        float physxCollision:contactOffset = 0.002
+        float physxCollision:restOffset = 0.0
+        bool physics:collisionEnabled = true
+        token physics:approximation = "convexHull"
+        rel physics:material = </World/PhysicsMaterials/blockMaterial>
+    }
+
+    def Xform "Cameras" (
+        doc = "观察相机组。"
+    )
+    {
+        def Camera "overhead" (
+            doc = "俯视相机，光轴指向 A/B 叠放区域中心 (0.55, 0.12, 0.05)。"
+        )
+        {
+            double3 xformOp:translate = (1.55, -0.8, 1.05)
+            quatf xformOp:orient = (0.817173, 0.413227, 0.181333, 0.358594)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+            float focalLength = 0.028
+            float horizontalAperture = 0.36
+            float clippingRange:near = 0.01
+            float clippingRange:far = 100.0
+        }
+    }
+
+    def Xform "Targets" (
+        doc = "命令目标锚点：机械臂靠近位姿、滑落中段点与最终叠放位姿（非 watch 资源）。"
+    )
+    {
+        def Xform "gripper_tip"
+        {
+            double3 xformOp:translate = (0.55, 0.0, 0.15)
+            quatf xformOp:orient = (1.0, 0.0, 0.0, 0.0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+        }
+
+        def Xform "slip_point" (
+            doc = "运输途中的滑落点参考：A→B 路径中段 (0.55, 0.12, 0.10)。"
+        )
+        {
+            double3 xformOp:translate = (0.55, 0.12, 0.1)
+            quatf xformOp:orient = (1.0, 0.0, 0.0, 0.0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+        }
+
+        def Xform "stack_target"
+        {
+            double3 xformOp:translate = (0.55, 0.25, 0.075)
+            quatf xformOp:orient = (1.0, 0.0, 0.0, 0.0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+        }
+    }
+}

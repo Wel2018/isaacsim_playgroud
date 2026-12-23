@@ -1,0 +1,79 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    doc = "Franka 从 A 位抓取方块、搬运到 B 位并叠放的示例场景：包含机械臂、物体、相机与命令锚点，由 isaacsim_playgroud 以 sublayer 方式加载。"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "World"
+{
+    def Xform "Franka" (
+        doc = "Franka 机械臂。引用 Isaac Sim 自带 USD；换机器时修改下面的绝对路径。"
+        references = @D:/wk/dev/nv/isaacsim_assets/Assets/Isaac/6.0/Isaac/Robots_Multiphysics/FrankaRobotics/FrankaPanda/franka/franka.usda@
+    )
+    {
+        double3 xformOp:translate = (0.0, 0.0, 0.0)
+        quatf xformOp:orient = (1.0, 0.0, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+    }
+
+    def Cube "block_a" (
+        doc = "A 位待抓取方块，边长 0.05m，中心 (0.55, 0.0, 0.025)。"
+    )
+    {
+        double size = 0.05
+        color3f[] primvars:displayColor = [(1.0, 0.36, 0.18)]
+        double3 xformOp:translate = (0.55, 0.0, 0.025)
+        quatf xformOp:orient = (1.0, 0.0, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+    }
+
+    def Cube "block_b" (
+        doc = "B 位已有方块，边长 0.05m，中心 (0.55, 0.25, 0.025)；A 叠放后中心高度 0.075m。"
+    )
+    {
+        double size = 0.05
+        color3f[] primvars:displayColor = [(0.18, 0.48, 1.0)]
+        double3 xformOp:translate = (0.55, 0.25, 0.025)
+        quatf xformOp:orient = (1.0, 0.0, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+    }
+
+    def Xform "Cameras" (
+        doc = "观察相机组。"
+    )
+    {
+        def Camera "overhead" (
+            doc = "俯视相机，光轴指向 A/B 叠放区域中心 (0.55, 0.12, 0.05)。"
+        )
+        {
+            double3 xformOp:translate = (1.55, -0.8, 1.05)
+            quatf xformOp:orient = (0.817173, 0.413227, 0.181333, 0.358594)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+            float focalLength = 0.028
+            float horizontalAperture = 0.36
+            float clippingRange:near = 0.01
+            float clippingRange:far = 100.0
+        }
+    }
+
+    def Xform "Targets" (
+        doc = "命令目标锚点：机械臂靠近位姿与最终叠放位姿（非 watch 资源）。"
+    )
+    {
+        def Xform "gripper_tip"
+        {
+            double3 xformOp:translate = (0.55, 0.0, 0.15)
+            quatf xformOp:orient = (1.0, 0.0, 0.0, 0.0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+        }
+
+        def Xform "stack_target"
+        {
+            double3 xformOp:translate = (0.55, 0.25, 0.075)
+            quatf xformOp:orient = (1.0, 0.0, 0.0, 0.0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:orient"]
+        }
+    }
+}
