@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Request, Response
+import re
+from pathlib import Path
+
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..config import USD_SUFFIXES, scenes_dir
 from ..domain.scenes import resource_types, scene_service
 from ..domain.scenes.db import from_yaml, to_yaml
 from ..domain.scenes.models import (
@@ -51,6 +55,52 @@ def get_resource_types() -> ResourceTypesResponse:
 @router.get("/scenes", response_model=list[SceneSummary])
 def list_scenes() -> list[SceneSummary]:
     return scene_service.list_scenes()
+
+
+_UPLOAD_STEM_RE = re.compile(r"[^A-Za-z0-9._-]+")
+_USD_UPLOAD_MAX_BYTES = 300 * 1024 * 1024
+
+
+@router.post("/scenes/usd-upload", response_model=SceneSummary)
+async def upload_scene_usd(
+    request: Request,
+    filename: str = Query(..., description="本地 USD 文件名（用于确定场景 id 与后缀）"),
+    overwrite: bool = Query(False, description="同名场景文件已存在时是否覆盖"),
+) -> SceneSummary:
+    """上传本地 USD/USDA/USDC/USDZ 到 scenes 目录，上传后即作为新场景出现在列表中。"""
+    original = Path(filename.replace("\\", "/")).name.strip()
+    suffix = Path(original).suffix.lower()
+    if suffix not in USD_SUFFIXES:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "invalid_usd", "message": f"仅支持 {sorted(USD_SUFFIXES)} 文件：{original}"},
+        )
+    stem = _UPLOAD_STEM_RE.sub("_", Path(original).stem).strip("._-") or "scene"
+    target = (scenes_dir() / f"{stem}{suffix}").resolve()
+    scenes_root = scenes_dir().resolve()
+    if not target.is_relative_to(scenes_root):
+        raise HTTPException(status_code=422, detail={"code": "invalid_usd", "message": "非法文件名"})
+    if target.exists() and not overwrite:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "scene_file_exists",
+                "message": f"场景文件已存在：{target.name}",
+                "scene_id": stem,
+                "filename": target.name,
+            },
+        )
+    data = await request.body()
+    if not data:
+        raise HTTPException(status_code=422, detail={"code": "empty_file", "message": "上传文件为空"})
+    if len(data) > _USD_UPLOAD_MAX_BYTES:
+        raise HTTPException(status_code=413, detail={"code": "file_too_large", "message": "文件超过 300MB 上限"})
+    scenes_dir().mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data)
+    for summary in scene_service.list_scenes():
+        if summary.id == stem:
+            return summary
+    raise HTTPException(status_code=500, detail={"code": "upload_failed", "message": "文件已写入但场景列表未找到"})
 
 
 @router.get("/scenes/{scene_id}", response_model=SceneDetail)
