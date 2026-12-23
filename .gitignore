@@ -29,7 +29,6 @@ build/
 **/.runtime/
 **/logs/
 configs/**
-docs/**
 runtime/**
 scenes/**
 src/isaacsim_playgroud_service/web/**
