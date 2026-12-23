@@ -1,0 +1,21 @@
+[package]
+# 扩展 ID 由目录名 isaacsim.playgroud 决定；--enable 必须用这个名字。
+# Python 模块名在下方 [[python.module]] 声明，与包目录名保持一致。
+title = "Isaac Sim Playgroud — 会话装配与相机推帧"
+version = "0.4.0"
+description = "isaacsim_playgroud_service 的 Kit 侧扩展：按会话配置自动装配 USD 资产、创建相机、回报实时状态并推送画面；不依赖 ROS2。"
+category = "Simulation"
+keywords = ["Franka", "session", "asset-catalog", "USD", "playgroud"]
+
+[core]
+reloadable = false
+
+[dependencies]
+"isaacsim.core.api" = {}
+"omni.ui" = {}
+"isaacsim.robot_motion.cumotion" = {}
+"isaacsim.robot_motion.examples" = {}
+"omni.replicator.core" = {}
+
+[[python.module]]
+name = "isaacsim_playgroud"
