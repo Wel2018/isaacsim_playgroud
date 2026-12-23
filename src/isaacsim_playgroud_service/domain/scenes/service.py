@@ -12,6 +12,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from ...config import USD_SUFFIXES, project_root, scenes_dir, scene_seeds_dir, tasks_dir
+from ..commands.catalog import get_catalog
 from ..models import CameraModel, ObjectModel, PoseModel, RobotModel, SceneModel, SessionConfig
 from ..store import state
 from ..tasks import task_loader, task_runner
@@ -130,13 +131,9 @@ def _validate_config(
         spec = type_by_id(types, resource.type)
         if spec is None:
             raise SceneError("unknown_resource_type", f"未定义的资源类型：{resource.type}")
-        available = {op.id for op in spec.ops}
-        for op_id in resource.ops:
-            if op_id not in available:
-                raise SceneError(
-                    "unknown_op",
-                    f"资源 {resource.id}（{resource.type}）不存在操作 {op_id}",
-                )
+        # 每个 watch 资源默认支持所属类型的全部业务原子操作：保存时以资源类型
+        # 目录为准归一化 ops，前端历史勾选状态 / 脏数据不再产生限制。
+        resource.ops = [op.id for op in spec.ops]
     seen_instructions: set[str] = set()
     for instruction in config.instructions:
         if instruction.id in seen_instructions:
@@ -150,10 +147,14 @@ def _validate_config(
             resource = next((r for r in config.resources if r.id == step.resource), None)
             if resource is None:
                 raise SceneError("unknown_resource", f"引用了不存在的资源：{step.resource}")
-            if step.op not in resource.ops:
+            # op 既可以是资源类型目录中的 L1 业务原子命令（默认全部支持），
+            # 也可以是目录中的 L2 原子命令 kind。
+            type_spec = type_by_id(types, resource.type)
+            type_ops = {op.id for op in type_spec.ops} if type_spec is not None else set()
+            if step.op not in type_ops and step.op not in get_catalog().kinds:
                 raise SceneError(
-                    "op_not_enabled",
-                    f"资源 {resource.id} 未赋能操作 {step.op}",
+                    "unknown_op",
+                    f"资源 {resource.id}（{resource.type}）不支持操作 {step.op}，且不是已知原子命令 kind",
                 )
     return config
 

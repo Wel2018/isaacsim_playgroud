@@ -9,7 +9,7 @@ from typing import Any
 
 import yaml
 
-from ..commands.catalog import CommandValidationError, normalize_command
+from ..commands.catalog import CommandValidationError, get_catalog, normalize_command
 from ..tasks.loader import task_loader
 from .models import (
     AtomicOpSpec,
@@ -264,7 +264,7 @@ def compile_instruction(
     *,
     session_id: str,
 ) -> CompiledInstruction:
-    """编译一条操作指令；返回 YAML、底层命令与任务校验结果。"""
+    """编译一条操作指令；返回 YAML、底层原子命令与任务校验结果。"""
     task_id = f"scene.{scene.id or 'unknown'}.{instruction.id}"
     resources = {item.id: item for item in scene.resources}
     commands: list[dict[str, Any]] = []
@@ -285,25 +285,34 @@ def compile_instruction(
                 "unknown_resource_type", f"未定义的资源类型：{resource.type}", path
             )
         op = spec.op(step.op)
-        if op is None:
-            raise CompileError(
-                "unknown_op", f"资源类型 {resource.type} 不存在操作 {step.op}", path
+        if op is not None:
+            # 路径一：资源类型语义层业务原子命令（L1）。每个 watch 资源默认支持所属
+            # 类型的全部业务原子操作，不再按 resource.ops 赋能名单做限制。
+            params = _validate_params(op, step, path)
+            _validate_resource_refs(op, params, resources, path)
+            raw_command = _resolve_template(
+                op.command, resource=resource, params=params, resources=resources,
+                path=f"{path}.command",
             )
-        if step.op not in resource.ops:
-            raise CompileError(
-                "op_not_enabled",
-                f"资源 {resource.id} 未赋能操作 {step.op}（可启用：{', '.join(resource.ops) or '无'}）",
-                path,
-            )
-        params = _validate_params(op, step, path)
-        _validate_resource_refs(op, params, resources, path)
-        raw_command = _resolve_template(
-            op.command, resource=resource, params=params, resources=resources,
-            path=f"{path}.command",
-        )
-        if not isinstance(raw_command, dict):
-            raise CompileError("invalid_command", "操作命令模板必须生成对象", path)
-        command = dict(raw_command)
+            if not isinstance(raw_command, dict):
+                raise CompileError("invalid_command", "操作命令模板必须生成对象", path)
+            command = dict(raw_command)
+        else:
+            # 路径二：步骤直接选择底层原子命令 kind（L2 全集）。参数由网页按命令
+            # 字段声明生成，这里整体作为 params 透传，normalize_command 负责按 kind
+            # 做类型/范围/向量等特化校验；target 自动绑定当前 watch 资源。
+            direct_spec = get_catalog().by_kind.get(step.op)
+            if direct_spec is None:
+                raise CompileError(
+                    "unknown_op",
+                    f"资源类型 {resource.type} 不存在操作 {step.op}，且不是已知原子命令 kind",
+                    path,
+                )
+            command = {
+                "kind": direct_spec.kind,
+                "target": resource.id,
+                "params": dict(step.params or {}),
+            }
         if step.duration is not None:
             command["duration"] = step.duration
         if step.timeout_s is not None:

@@ -94,3 +94,17 @@ class InstructionStepRow(AppSQLModel, table=True):
     duration: float | None = Field(default=None)
     timeout_s: float | None = Field(default=None)
     retry_json: str | None = Field(default=None)
+
+
+class ResourceTypeRow(AppSQLModel, table=True):
+    """资源类型（L1 业务原子命令语义层）：出厂种子导入，运行时数据库权威。"""
+
+    __tablename__ = "resource_types"
+
+    type_id: str = Field(primary_key=True)
+    label: str = Field(default="")
+    description: str = Field(default="")
+    match_json: str = Field(default="{}")
+    ops_json: str = Field(default="[]")
+    sort_order: int = Field(default=0)
+    updated_at: float

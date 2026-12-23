@@ -1,16 +1,26 @@
-"""资源类型定义加载（YAML + mtime 缓存 + 内建兜底）与 watch 候选推荐。"""
+"""资源类型定义：SQLite 权威读取 + 包内出厂种子自愈 + 内建兜底；并负责 watch 候选推荐。
+
+运行时唯一事实源是 ``resource_types`` 表；空库时从随包发布的
+``seeds/scenes/resource-types.yaml`` 导入。``configs/scenes/resource-types.yaml``
+是数据库导出的生成物。
+"""
 
 from __future__ import annotations
 
+import json
 import re
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
 import yaml
 from pydantic import ValidationError
+from sqlmodel import select
 
-from ...config import configs_dir
+from ...config import configs_dir, package_seeds_dir
+from ..db import session_scope
+from .db_models import ResourceTypeRow
 from .models import (
     RESOURCE_TYPES_SCHEMA,
     CandidateModel,
@@ -38,7 +48,13 @@ _SKIP_PATH_PARTS = frozenset(
 
 
 def resource_types_file() -> Path:
+    """导出到 configs 的生成物路径（不再作为运行时读取源）。"""
     return configs_dir() / "scenes" / "resource-types.yaml"
+
+
+def seed_resource_types_file() -> Path:
+    """随包发布的出厂资源类型种子。"""
+    return package_seeds_dir() / "scenes" / "resource-types.yaml"
 
 
 def _builtin_types() -> ResourceTypesResponse:
@@ -72,11 +88,11 @@ def _builtin_types() -> ResourceTypesResponse:
                     ),
                     AtomicOpSpec(
                         id="gripper_open", label="张开夹爪",
-                        command={"kind": "set_gripper", "target": "${resource.id}", "value": 1.0, "duration": 0.3},
+                        command={"kind": "arm.set_gripper", "target": "${resource.id}", "value": 1.0, "duration": 0.3},
                     ),
                     AtomicOpSpec(
                         id="gripper_close", label="闭合夹爪",
-                        command={"kind": "set_gripper", "target": "${resource.id}", "value": 0.0, "duration": 0.3},
+                        command={"kind": "arm.set_gripper", "target": "${resource.id}", "value": 0.0, "duration": 0.3},
                     ),
                 ],
             ),
@@ -131,54 +147,219 @@ def _builtin_types() -> ResourceTypesResponse:
     )
 
 
+# ---- 数据库仓储 -------------------------------------------------------------
+
+def list_resource_type_rows() -> list[dict[str, Any]]:
+    with session_scope() as session:
+        rows = session.exec(
+            select(ResourceTypeRow).order_by(
+                ResourceTypeRow.sort_order, ResourceTypeRow.type_id
+            )
+        ).all()
+        return [
+            {
+                "type_id": row.type_id,
+                "label": row.label,
+                "description": row.description,
+                "match": json.loads(row.match_json or "{}"),
+                "ops": json.loads(row.ops_json or "[]"),
+                "sort_order": row.sort_order,
+                "updated_at": row.updated_at,
+            }
+            for row in rows
+        ]
+
+
+def upsert_resource_type_row(item: dict[str, Any]) -> None:
+    with session_scope() as session:
+        session.merge(
+            ResourceTypeRow(
+                type_id=item["type_id"],
+                label=item.get("label", ""),
+                description=item.get("description", ""),
+                match_json=json.dumps(item.get("match") or {}, ensure_ascii=False),
+                ops_json=json.dumps(item.get("ops") or [], ensure_ascii=False),
+                sort_order=int(item.get("sort_order", 0)),
+                updated_at=time.time(),
+            )
+        )
+
+
+def _write_type_row(type_id: str, label: str, description: str, match: Any, ops: list[Any], sort_order: int) -> None:
+    upsert_resource_type_row(
+        {
+            "type_id": type_id,
+            "label": label,
+            "description": description,
+            "match": match or {},
+            "ops": ops or [],
+            "sort_order": sort_order,
+        }
+    )
+
+
+def update_resource_op(type_id: str, op_id: str, patch: dict[str, Any]) -> dict[str, Any]:
+    """局部更新某个资源类型下的一个业务原子命令（L1 op），整体校验后落库并刷新缓存。
+
+    ``id`` 是场景资源 ``ops`` 列表与已保存步骤的稳定引用，不允许通过此接口修改。
+    返回更新后的 op（JSON 友好 dict）；类型/op 不存在时抛 ``KeyError``。
+    """
+    rows = list_resource_type_rows()
+    row = next((item for item in rows if item["type_id"] == type_id), None)
+    if row is None:
+        raise KeyError(f"资源类型不存在：{type_id}")
+    ops = row.get("ops") or []
+    index = next((i for i, op in enumerate(ops) if str(op.get("id")) == op_id), -1)
+    if index < 0:
+        raise KeyError(f"资源类型 {type_id} 不存在操作：{op_id}")
+    merged = {**ops[index], **patch, "id": op_id}
+    validated = AtomicOpSpec.model_validate(merged)
+    ops[index] = validated.model_dump()
+    _write_type_row(
+        row["type_id"], row.get("label") or type_id, row.get("description") or "",
+        row.get("match"), ops, int(row.get("sort_order") or 0),
+    )
+    reload_resource_types()
+    return validated.model_dump(mode="json", exclude_none=True)
+
+
+def create_resource_op(type_id: str, op_data: dict[str, Any]) -> dict[str, Any]:
+    """在指定资源类型下新增一个业务原子命令（L1 op）。
+
+    类型不存在抛 ``KeyError``；同类型下 op id 重复抛 ``ValueError``；
+    结构经 :class:`AtomicOpSpec` 校验，非法时透传 pydantic ValidationError。
+    """
+    rows = list_resource_type_rows()
+    row = next((item for item in rows if item["type_id"] == type_id), None)
+    if row is None:
+        raise KeyError(f"资源类型不存在：{type_id}")
+    ops = list(row.get("ops") or [])
+    op_id = str(op_data.get("id") or "").strip()
+    if any(str(op.get("id")) == op_id for op in ops):
+        raise ValueError(f"资源类型 {type_id} 下已存在操作：{op_id}")
+    payload = dict(op_data)
+    payload["id"] = op_id
+    validated = AtomicOpSpec.model_validate(payload)
+    ops.append(validated.model_dump())
+    _write_type_row(
+        row["type_id"], row.get("label") or type_id, row.get("description") or "",
+        row.get("match"), ops, int(row.get("sort_order") or 0),
+    )
+    reload_resource_types()
+    return validated.model_dump(mode="json", exclude_none=True)
+
+
+def delete_resource_op(type_id: str, op_id: str) -> bool:
+    """删除一个业务原子命令；返回是否实际删除。类型不存在抛 ``KeyError``。"""
+    rows = list_resource_type_rows()
+    row = next((item for item in rows if item["type_id"] == type_id), None)
+    if row is None:
+        raise KeyError(f"资源类型不存在：{type_id}")
+    ops = row.get("ops") or []
+    remaining = [op for op in ops if str(op.get("id")) != op_id]
+    if len(remaining) == len(ops):
+        return False
+    _write_type_row(
+        row["type_id"], row.get("label") or type_id, row.get("description") or "",
+        row.get("match"), remaining, int(row.get("sort_order") or 0),
+    )
+    reload_resource_types()
+    return True
+
+
+def seed_resource_types(force: bool = False) -> int:
+    """从包内出厂种子导入资源类型；已有行且非 force 时跳过。返回写入条数。"""
+    if list_resource_type_rows() and not force:
+        return 0
+    response = _load_yaml_file(seed_resource_types_file())
+    for index, spec in enumerate(response.types):
+        upsert_resource_type_row(
+            {
+                "type_id": spec.id,
+                "label": spec.label,
+                "description": spec.description,
+                "match": spec.match.model_dump(),
+                "ops": [op.model_dump() for op in spec.ops],
+                "sort_order": index,
+            }
+        )
+    _cache.clear()
+    return len(response.types)
+
+
+def _response_from_rows(rows: list[dict[str, Any]]) -> ResourceTypesResponse:
+    types = [
+        {
+            "id": row["type_id"],
+            "label": row.get("label") or row["type_id"],
+            "description": row.get("description") or "",
+            "match": row.get("match") or {},
+            "ops": row.get("ops") or [],
+        }
+        for row in rows
+    ]
+    return ResourceTypesResponse.model_validate(
+        {"schema": RESOURCE_TYPES_SCHEMA, "types": types}
+    )
+
+
+def _load_yaml_file(path: Path) -> ResourceTypesResponse:
+    if not path.is_file():
+        fallback = _builtin_types()
+        fallback.warning = f"未找到资源类型定义 {path}，已回退内建最小定义"
+        return fallback
+    try:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        fallback = _builtin_types()
+        fallback.warning = f"资源类型定义读取失败：{exc}，已回退内建最小定义"
+        return fallback
+    if not isinstance(raw, dict):
+        fallback = _builtin_types()
+        fallback.warning = "资源类型定义顶层必须是对象，已回退内建最小定义"
+        return fallback
+    try:
+        return ResourceTypesResponse.model_validate(raw)
+    except ValidationError as exc:
+        fallback = _builtin_types()
+        fallback.warning = f"资源类型定义校验失败：{exc}，已回退内建最小定义"
+        return fallback
+
+
 class _Cache:
+    """进程内缓存；种子/写操作后由 :func:`reload_resource_types` 显式失效。"""
+
     def __init__(self) -> None:
         self.lock = threading.RLock()
-        self.key: tuple[str, int, int] | None = None
         self.payload: ResourceTypesResponse | None = None
 
     def get(self) -> ResourceTypesResponse:
-        path = resource_types_file()
-        try:
-            stat = path.stat()
-            key = (str(path), stat.st_mtime_ns, stat.st_size)
-        except OSError:
-            key = ("missing", 0, 0)
         with self.lock:
-            if self.key == key and self.payload is not None:
+            if self.payload is not None:
                 return self.payload
-        payload = self._load(path)
+        payload = self._load()
         with self.lock:
-            self.key = key
             self.payload = payload
         return payload
 
     @staticmethod
-    def _load(path: Path) -> ResourceTypesResponse:
-        if not path.is_file():
-            fallback = _builtin_types()
-            fallback.warning = f"未找到资源类型定义 {path}，已回退内建最小定义"
-            return fallback
+    def _load() -> ResourceTypesResponse:
         try:
-            raw = yaml.safe_load(path.read_text(encoding="utf-8"))
-        except (OSError, yaml.YAMLError) as exc:
-            fallback = _builtin_types()
-            fallback.warning = f"资源类型定义读取失败：{exc}，已回退内建最小定义"
-            return fallback
-        if not isinstance(raw, dict):
-            fallback = _builtin_types()
-            fallback.warning = "资源类型定义顶层必须是对象，已回退内建最小定义"
-            return fallback
-        try:
-            return ResourceTypesResponse.model_validate(raw)
-        except ValidationError as exc:
-            fallback = _builtin_types()
-            fallback.warning = f"资源类型定义校验失败：{exc}，已回退内建最小定义"
-            return fallback
+            rows = list_resource_type_rows()
+        except Exception:
+            # 表未建/引擎未就绪（模块导入期、测试建库前）等：回退出厂种子。
+            rows = []
+        if rows:
+            try:
+                return _response_from_rows(rows)
+            except ValidationError as exc:
+                fallback = _load_yaml_file(seed_resource_types_file())
+                fallback.warning = f"数据库资源类型校验失败：{exc}，已回退出厂种子"
+                return fallback
+        return _load_yaml_file(seed_resource_types_file())
 
     def clear(self) -> None:
         with self.lock:
-            self.key = None
             self.payload = None
 
 
@@ -187,6 +368,16 @@ _cache = _Cache()
 
 def load_resource_types() -> ResourceTypesResponse:
     return _cache.get()
+
+
+def reload_resource_types() -> ResourceTypesResponse:
+    _cache.clear()
+    return _cache.get()
+
+
+def resource_types_export_document() -> dict[str, Any]:
+    """数据库当前内容的可导出文档（与出厂种子 YAML / 接口响应同构）。"""
+    return load_resource_types().model_dump(mode="json", exclude_none=True)
 
 
 def type_by_id(types: ResourceTypesResponse, type_id: str) -> ResourceTypeSpec | None:
