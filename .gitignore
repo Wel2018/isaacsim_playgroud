@@ -30,7 +30,8 @@ build/
 **/logs/
 configs/**
 runtime/**
-src/isaacsim_playgroud_service/web/**
+# 注意：src/isaacsim_playgroud_service/web/ 是前端构建产物，随仓库发布以便新用户
+# 免 Node.js 直接使用网页端，因此不在此忽略；修改后需执行 `npm run build` 并提交。
 tests/**
 
 # kitside 扩展自带的字体/字形资源属插件运行必需，放行 data/ 全局忽略

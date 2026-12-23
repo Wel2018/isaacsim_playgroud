@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Isaac Sim Playgroud Service</title>
+    <script>
+      (() => {
+        try {
+          const key = 'isaacsim-playgroud-theme'
+          const saved = localStorage.getItem(key)
+          const prefersLight = window.matchMedia('(prefers-color-scheme: light)').matches
+          const resolved =
+            saved === 'light' || saved === 'dark'
+              ? saved
+              : saved === 'system' || !saved
+                ? prefersLight
+                  ? 'light'
+                  : 'dark'
+                : prefersLight
+                  ? 'light'
+                  : 'dark'
+          document.documentElement.dataset.theme = resolved
+        } catch {
+          document.documentElement.dataset.theme = 'dark'
+        }
+      })()
+    </script>
+    <script type="module" crossorigin src="/app.js"></script>
+    <link rel="stylesheet" crossorigin href="/app.css">
+  </head>
+  <body>
+    <div id="app">
+      <div class="boot-shell">
+        <aside class="sidebar">
+          <div class="brand">
+            <span class="brand-mark">IS</span>
+            <div>
+              <strong>Isaac Sim Playgroud Service</strong>
+              <small>REST 控制 · WebSocket 实时 · SSE 日志</small>
+            </div>
+          </div>
+          <div class="boot-hint">正在加载网页端…</div>
+          <button id="theme-toggle" class="btn" type="button">切换主题</button>
+        </aside>
+      </div>
+    </div>
+  </body>
+</html>
