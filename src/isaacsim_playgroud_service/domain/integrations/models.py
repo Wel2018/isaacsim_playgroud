@@ -50,6 +50,17 @@ ResourceKind = Literal["robot_arm", "agv", "eu_motor", "end_effector", "camera",
 #: 两份对外 YAML 的固定文件名（同时是 /configs 白名单内的既有文件）。
 NODE_TYPES_FILENAME = "node-types.isaacsim.yaml"
 ROBOT_RESOURCES_FILENAME = "robot-resources.isaacsim.yaml"
+#: DB 权威导出的命令目录 / 资源类型文件（configs 下的生成物）。
+ATOMIC_COMMANDS_FILENAME = "commands/atomic-commands.yaml"
+RESOURCE_TYPES_FILENAME = "scenes/resource-types.yaml"
+
+#: 生成预览支持的四类文档。
+GENERATE_TARGETS = (
+    "node_types",
+    "robot_resources",
+    "atomic_commands",
+    "resource_types",
+)
 
 
 def new_uuid() -> str:
@@ -269,14 +280,79 @@ class AtomicCommandUpdate(BaseModel):
     fields: dict[str, Any] | None = None
     param_fields: dict[str, Any] | None = None
     is_active: bool | None = None
+    #: 保存后是否把字段默认值回填到引用该命令（直接或经 L1 操作）的已保存步骤。
+    backfill_step_defaults: bool | None = None
+
+
+class AtomicCommandCreate(BaseModel):
+    """新增底层原子命令（L2）；kind 为稳定身份，创建后不可修改。"""
+
+    kind: str = Field(min_length=1)
+    display_name: str = ""
+    category: str = ""
+    description: str = ""
+    default_timeout_s: float = Field(default=10.0, gt=0.0)
+    required: list[str] = Field(default_factory=list)
+    fields: dict[str, Any] = Field(default_factory=dict)
+    param_fields: dict[str, Any] = Field(default_factory=dict)
+    is_active: bool = True
+
+    @field_validator("kind")
+    @classmethod
+    def _valid_kind(cls, value: str) -> str:
+        text = value.strip()
+        if not re.fullmatch(r"[a-z][a-z0-9_]*(?:\.[a-z0-9_]+)+", text):
+            raise ValueError(
+                "kind 必须是点分小写标识，形如 arm.move_pose（小写字母/数字/下划线，至少一段点分）"
+            )
+        return text
+
+    @field_validator("display_name", "category", "description")
+    @classmethod
+    def _strip_text(cls, value: str) -> str:
+        return value.strip()
+
+
+class ResourceOpUpdate(BaseModel):
+    """资源类型业务原子命令（L1 op）的可编辑字段；id/所属资源类型为稳定身份，不可改。"""
+
+    label: str | None = None
+    description: str | None = None
+    params: list[dict[str, Any]] | None = None
+    command: dict[str, Any] | None = None
+    #: 保存后是否把参数默认值回填到使用该 L1 操作的已保存步骤。
+    backfill_step_defaults: bool | None = None
+
+
+class ResourceOpCreate(BaseModel):
+    """新增业务原子命令（L1 op）；id 在所属资源类型内为稳定身份，创建后不可改。"""
+
+    id: str = Field(min_length=1)
+    label: str = ""
+    description: str = ""
+    params: list[dict[str, Any]] = Field(default_factory=list)
+    command: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("id")
+    @classmethod
+    def _valid_op_id(cls, value: str) -> str:
+        text = value.strip()
+        if not re.fullmatch(r"[a-z][a-z0-9_]*", text):
+            raise ValueError("操作 id 必须是小写字母开头的小写字母/数字/下划线组合")
+        return text
+
+    @field_validator("label", "description")
+    @classmethod
+    def _strip_op_text(cls, value: str) -> str:
+        return value.strip()
 
 
 class GenerateRequest(BaseModel):
-    """生成 YAML 请求；targets 为空表示两份都生成。"""
+    """生成 YAML 请求；targets 为空表示全部生成。"""
 
-    targets: list[Literal["node_types", "robot_resources"]] = Field(
-        default_factory=lambda: ["node_types", "robot_resources"]
-    )
+    targets: list[
+        Literal["node_types", "robot_resources", "atomic_commands", "resource_types"]
+    ] = Field(default_factory=lambda: list(GENERATE_TARGETS))
     write: bool = True
 
 

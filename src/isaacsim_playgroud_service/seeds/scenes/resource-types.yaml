@@ -1,0 +1,102 @@
+schema: isaacsim-resource-types/v1
+description: 场景 watch 资源类型及其业务原子操作定义
+
+types:
+  - id: robot_arm
+    label: 机械臂
+    description: 带夹爪的机械臂，可控制末端位姿与夹爪开合
+    match:
+      prim_name_patterns: ['(?i)(franka|panda|arm|robot|ur5|iiwa)']
+      prim_types: ['articulationroot', 'xform']
+    ops:
+      - id: ee_up
+        label: 末端上移
+        description: 末端沿世界 Z 轴向上移动指定距离（如末端上移 10cm）
+        params:
+          - {id: distance, label: 距离, type: number, unit: m, default: 0.1, min: 0, required: true}
+        command:
+          kind: arm.move_by
+          target: '${resource.id}'
+          params: {delta: [0, 0, '${params.distance}']}
+      - id: ee_down
+        label: 末端下移
+        description: 末端沿世界 Z 轴向下移动指定距离
+        params:
+          - {id: distance, label: 距离, type: number, unit: m, default: 0.05, min: 0, required: true}
+        command:
+          kind: arm.move_by
+          target: '${resource.id}'
+          params: {delta: [0, 0, '-${params.distance}']}
+      - id: ee_above_object
+        label: 到达物体上方
+        description: 末端移动到目标物体当前位置正上方指定高度（如到达物体上方 5cm）
+        params:
+          - {id: object, label: 目标物体, type: resource, resource_type: cube, required: true}
+          - {id: height, label: 离物体高度, type: number, unit: m, default: 0.05, min: 0, required: true}
+        command:
+          kind: arm.approach_object
+          target: '${params.object}'
+          height: '${params.height}'
+      - id: ee_home
+        label: 机械臂回位
+        description: 机械臂回到安全 home 位姿
+        params: []
+        command:
+          kind: arm.home
+          target: '${resource.id}'
+          pose: home
+      - id: gripper_open
+        label: 张开夹爪
+        description: 张开夹爪（1.0=全开）
+        params: []
+        command: {kind: arm.set_gripper, target: '${resource.id}', value: 1.0, duration: 0.3}
+      - id: gripper_close
+        label: 闭合夹爪
+        description: 闭合夹爪接触物体并停在接触开合度（0.0=全合）
+        params: []
+        command: {kind: arm.set_gripper, target: '${resource.id}', value: 0.0, duration: 0.3}
+
+  - id: cube
+    label: 方块 / 可操作物体
+    description: 可被移动、抓取或读取位姿的物体
+    match:
+      prim_name_patterns: ['(?i)(block|cube|box|object|target)']
+      prim_types: ['xform', 'cube', 'sphere', 'cylinder']
+    ops:
+      - id: move_by
+        label: 相对移动
+        description: 沿指定方向相对移动指定距离（如控制方块左移 10cm）
+        params:
+          - {id: axis, label: 方向, type: enum, enum: [left, right, forward, back, up, down], default: left, required: true}
+          - {id: distance, label: 距离, type: number, unit: m, default: 0.1, min: 0, required: true}
+        command:
+          kind: object.move_by
+          target: '${resource.id}'
+          params: {delta: '${axis.distance_delta}'}
+      - id: reset_pose
+        label: 复位
+        description: 将物体复位到会话配置的 initial_pose
+        params: []
+        command: {kind: object.reset_pose, target: '${resource.id}'}
+      - id: get_pose
+        label: 读取位姿
+        description: 读取物体当前世界位姿
+        params: []
+        command: {kind: object.get_pose, target: '${resource.id}'}
+
+  - id: camera
+    label: 相机
+    description: 用于观察或抓拍场景的相机
+    match:
+      prim_name_patterns: ['(?i)(camera|cam)']
+      prim_types: ['camera']
+    ops:
+      - id: capture
+        label: 抓拍
+        description: 抓拍当前帧并保存为任务产物
+        params:
+          - {id: name, label: 文件名, type: string, default: ''}
+        command:
+          kind: camera.capture
+          target: '${resource.id}'
+          params: {name: '${params.name}'}

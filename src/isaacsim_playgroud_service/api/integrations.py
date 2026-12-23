@@ -2,16 +2,18 @@
 
 资源一览（均挂在 ``/api/v1`` 前缀下）：
 
-- ``/atomic-commands``        底层原子命令目录（只读 + 展示字段 PATCH）
-- ``/node-types``             对外节点类型 CRUD
-- ``/node-types/group``       节点分组元数据 GET/PUT
-- ``/robot-resources``        机器人资源实例 CRUD
-- ``/robot-resource-definition``  servers/models 文档 GET/PUT
-- ``/integrations/generate``  生成两份导入 YAML（预览 + 可选写回 configs）
+- ``/atomic-commands``        两层命令目录：L2 原子命令 + L1 资源类型业务原子命令
+- ``/node-types``             （兼容保留）历史节点类型 CRUD；新节点类型由命令 1:1 投影
+- ``/robot-resources``        机器人资源实例 CRUD + 场景同步
+- ``/integrations/preview/{target}``  生成预览（表格 items + YAML 双视图）
+- ``/integrations/generate``  生成四类 YAML（预览 + 可选写回 configs）
+- ``/integrations/export-configs``    全量导出 DB -> configs
 - ``/integrations/*.yaml``    直接下载最新生成的 YAML
 """
 
 from __future__ import annotations
+
+from typing import Any
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
@@ -19,12 +21,15 @@ from fastapi.responses import Response
 from ..domain.integrations.models import (
     NODE_TYPES_FILENAME,
     ROBOT_RESOURCES_FILENAME,
+    AtomicCommandCreate,
     AtomicCommandUpdate,
     GenerateRequest,
     GenerateResponse,
     NodeTypeCreate,
     NodeTypeGroup,
     NodeTypeUpdate,
+    ResourceOpCreate,
+    ResourceOpUpdate,
     RobotDefinition,
     RobotResourceCreate,
     RobotResourceSyncRequest,
@@ -37,9 +42,10 @@ router = APIRouter()
 
 
 def _error(exc: IntegrationError) -> HTTPException:
-    return HTTPException(
-        status_code=exc.status_code, detail={"code": exc.code, "message": exc.message}
-    )
+    detail: dict[str, Any] = {"code": exc.code, "message": exc.message}
+    if exc.details:
+        detail.update(exc.details)
+    return HTTPException(status_code=exc.status_code, detail=detail)
 
 
 def _yaml_download(filename: str, content: str) -> Response:
@@ -56,14 +62,19 @@ def _yaml_download(filename: str, content: str) -> Response:
 
 @router.get("/atomic-commands")
 def list_atomic_commands(category: str | None = None, active: bool | None = None):
+    integration_service.ensure()
     items = integration_service.list_commands()
     if category:
         items = [item for item in items if item.get("category") == category]
     if active is not None:
         items = [item for item in items if bool(item.get("is_active")) == active]
+    # L1 业务原子命令不受 L2 分类/启停过滤影响，始终全量下发供前端两层展示。
+    resource_ops = integration_service.list_resource_ops()
     return {
         "items": items,
         "total": len(items),
+        "resource_ops": resource_ops,
+        "resource_ops_total": len(resource_ops),
         "flags_meta": get_catalog().flags_meta,
         "category_meta": get_catalog().category_meta,
     }
@@ -72,6 +83,15 @@ def list_atomic_commands(category: str | None = None, active: bool | None = None
 @router.post("/atomic-commands/sync-builtin")
 def sync_builtin_commands():
     return integration_service.sync_builtin_commands()
+
+
+@router.post("/atomic-commands", status_code=201)
+def create_atomic_command(payload: AtomicCommandCreate):
+    """新增自定义底层原子命令（L2）。"""
+    try:
+        return integration_service.create_command(payload)
+    except IntegrationError as exc:
+        raise _error(exc) from exc
 
 
 @router.get("/atomic-commands/{kind}")
@@ -86,6 +106,71 @@ def get_atomic_command(kind: str):
 def update_atomic_command(kind: str, payload: AtomicCommandUpdate):
     try:
         return integration_service.update_command(kind, payload)
+    except IntegrationError as exc:
+        raise _error(exc) from exc
+
+
+@router.get("/atomic-commands/{kind}/references")
+def get_atomic_command_references(kind: str):
+    """引用分析：该命令被哪些 L1 业务原子命令与已保存指令步骤使用。"""
+    try:
+        return integration_service.command_references(kind)
+    except IntegrationError as exc:
+        raise _error(exc) from exc
+
+
+@router.delete("/atomic-commands/{kind}")
+def delete_atomic_command(
+    kind: str,
+    cascade_steps: bool = False,
+    cascade_ops: bool = False,
+):
+    """删除 L2 命令；默认带引用保护，显式传 cascade_* 时级联删除步骤/业务原子命令。"""
+    try:
+        return integration_service.delete_command(
+            kind, cascade_steps=cascade_steps, cascade_ops=cascade_ops
+        )
+    except IntegrationError as exc:
+        raise _error(exc) from exc
+
+
+# ---------------------------------------------------------------------------
+# 资源类型业务原子命令（L1 op）编辑/删除
+# ---------------------------------------------------------------------------
+
+@router.get("/resource-types/{type_id}/ops/{op_id}/references")
+def get_resource_op_references(type_id: str, op_id: str):
+    """引用分析：该业务原子命令被哪些已保存指令步骤使用。"""
+    try:
+        return integration_service.op_references(type_id, op_id)
+    except IntegrationError as exc:
+        raise _error(exc) from exc
+
+
+@router.post("/resource-types/{type_id}/ops", status_code=201)
+def create_resource_op(type_id: str, payload: ResourceOpCreate):
+    """在指定资源类型下新增业务原子命令（L1 op）。"""
+    try:
+        return integration_service.create_resource_op(type_id, payload)
+    except IntegrationError as exc:
+        raise _error(exc) from exc
+
+
+@router.patch("/resource-types/{type_id}/ops/{op_id}")
+def update_resource_op(type_id: str, op_id: str, payload: ResourceOpUpdate):
+    try:
+        return integration_service.update_resource_op(type_id, op_id, payload)
+    except IntegrationError as exc:
+        raise _error(exc) from exc
+
+
+@router.delete("/resource-types/{type_id}/ops/{op_id}")
+def delete_resource_op(type_id: str, op_id: str, cascade_steps: bool = False):
+    """删除 L1 操作；默认带步骤引用保护，cascade_steps=true 时级联删除引用步骤。"""
+    try:
+        return integration_service.delete_resource_op(
+            type_id, op_id, cascade_steps=cascade_steps
+        )
     except IntegrationError as exc:
         raise _error(exc) from exc
 
@@ -243,6 +328,42 @@ def generate_yaml(payload: GenerateRequest):
         return integration_service.generate(payload)
     except IntegrationError as exc:
         raise _error(exc) from exc
+
+
+@router.get("/integrations/preview/{target}")
+def preview_document(target: str):
+    """生成预览弹窗：同时返回表格行 items 与 yaml 文本。"""
+    try:
+        return integration_service.preview_document(target)
+    except IntegrationError as exc:
+        raise _error(exc) from exc
+
+
+@router.post("/integrations/export-configs")
+def export_configs():
+    """手动全量导出：DB 四类文档 + 场景种子镜像写入 configs。"""
+    try:
+        return {"documents": integration_service.export_all_to_configs()}
+    except IntegrationError as exc:
+        raise _error(exc) from exc
+
+
+@router.get("/integrations/atomic-commands.yaml")
+def download_atomic_commands_yaml() -> Response:
+    try:
+        text, _count = integration_service.build_atomic_commands_yaml()
+    except IntegrationError as exc:
+        raise _error(exc) from exc
+    return _yaml_download("atomic-commands.yaml", text)
+
+
+@router.get("/integrations/resource-types.yaml")
+def download_resource_types_yaml() -> Response:
+    try:
+        text, _count = integration_service.build_resource_types_yaml()
+    except IntegrationError as exc:
+        raise _error(exc) from exc
+    return _yaml_download("resource-types.yaml", text)
 
 
 @router.get("/integrations/node-types.yaml")

@@ -1,0 +1,394 @@
+# =============================================================================
+# 底层原子命令（Atomic Command）出厂种子
+# -----------------------------------------------------------------------------
+# 本文件随 Python 包发布（isaacsim_playgroud_service/seeds/），仅在空库/缺行时
+# 由启动种子流程导入 SQLite；运行时唯一事实源是数据库 atomic_commands 表与
+# integration_settings 中的命令 meta。configs/commands/atomic-commands.yaml
+# 是数据库导出的生成物，请勿手工编辑。
+#
+# kind 命名规范：<域>.<动作>，机械臂（含夹爪）统一使用 arm.* 命名空间，
+# 场景物体使用 object.*；不提供命令别名，旧 kind 由一次性迁移脚本改名。
+#
+# 字段（field_docs）语义说明：
+#   type        线路数据类型：string/number/integer/bool/vector2/vector3/
+#               quaternion/number[]/string[]
+#   label       网页表单/文档使用的中文名
+#   description 中文语义说明（同时进 OpenAPI 与 /commands/catalog）
+#   unit        计量单位（仅展示，不参与校验）：m / s / rad / rad/s / px / FPS
+#   minimum/maximum/enum/default  取值范围、枚举与默认值（校验以 Python 为准）
+#
+# 命令级四个调度标志只在为 true 时列出，缺省均为 false：
+#   animated    驱动仿真时间轴上的插值动画；未显式给 duration 时自动补 1.0s
+#   read_only   只读查询，不改变仿真状态（READ_ONLY_KINDS）
+#   control     控制类原语，无需独占执行权，可插队（CONTROL_KINDS）
+#   interrupt   执行前先取消活动作业（INTERRUPT_KINDS）
+# =============================================================================
+
+schema: isaacsim-command-catalog/v1
+version: 1
+
+# 命令分类的中文展示元数据。
+category_meta:
+  arm:
+    label: 机械臂
+    description: 机械臂运动、回零、急停与夹爪开合
+  object:
+    label: 场景物体
+    description: 物体移动、掉落与复位
+  query:
+    label: 状态查询
+    description: 只读的位姿/状态查询
+  sensor:
+    label: 传感器与相机
+    description: 抓拍、相机配置与通用传感器读取
+  world:
+    label: 仿真世界
+    description: 时钟、暂停、单步、复位与场景加载
+
+# 四个调度标志的中文解释（前端 tag tooltip / 文档共用）。
+flags_meta:
+  animated:
+    label: 插值动画
+    tag_type: info
+    description: >-
+      动画命令：驱动仿真时间轴上的插值运动（机械臂/物体移动、夹爪开合）。
+      未显式提供 duration 时自动补默认时长 1.0 秒；运动类命令的作业超时会按
+      duration × timeout.per_duration_s + 5s 自动放宽。
+  read_only:
+    label: 只读
+    tag_type: info
+    description: >-
+      只读命令：仅读取位姿/状态/传感器快照，不改变仿真状态，不占用独占执行权，
+      作业运行期间也可安全调用。
+  control:
+    label: 控制
+    tag_type: warn
+    description: >-
+      控制优先命令：不需要独占仿真执行权，可在其它作业运行或暂停时立即插队执行，
+      例如急停、暂停/恢复、单步、复位与加载场景。
+  interrupt:
+    label: 可中断
+    tag_type: bad
+    description: >-
+      中断命令：若当前会话存在活动作业，先取消该作业再执行本命令
+      （急停、场景复位、重新加载 USD 场景）。
+
+# 全量字段词典：命令通过 fields / params 中的名字引用，避免重复定义。
+field_docs:
+  target:
+    type: string
+    label: 目标资产
+    description: 目标资产 id（如 arm_l / block_a）或 USD Prim 路径。
+  position:
+    type: vector3
+    label: 目标位置
+    description: 世界坐标系目标位置 [x, y, z]。
+    unit: m
+  orientation:
+    type: quaternion
+    label: 目标姿态
+    description: 目标朝向，wxyz 顺序的单位四元数。
+  duration:
+    type: number
+    label: 动作时长
+    description: 动画插值时长；动画类命令缺省时自动取 1.0 秒。
+    unit: s
+    minimum: 0.0
+  height:
+    type: number
+    label: 高度
+    description: 相对目标位置的高度（沿世界坐标 +Z），或下落起始高度。
+    unit: m
+    minimum: 0.0
+  value:
+    type: number
+    label: 夹爪开合度
+    description: 夹爪开合归一化值：1 = 完全张开，0 = 完全闭合。
+    minimum: 0.0
+    maximum: 1.0
+  delta:
+    type: vector3
+    label: 相对位移
+    description: 相对当前位姿的平移增量 [dx, dy, dz]，世界坐标系。
+    unit: m
+  joints:
+    type: number[]
+    label: 目标关节角
+    description: 目标关节角数组（弧度），顺序与机械臂运动链关节一致。
+    unit: rad
+  max_speed_rad_s:
+    type: number
+    label: 最大关节角速度
+    description: 关节运动的最大角速度上限，用于决定动作时长。
+    unit: rad/s
+    minimum: 0.05
+  pose:
+    type: string
+    label: 命名位姿
+    description: 预定义命名位姿名称，缺省为 home（安全/零位姿态）。
+    default: home
+  frames:
+    type: integer
+    label: 步进帧数
+    description: 暂停状态下手动推进的仿真帧数（正整数）。
+    minimum: 1
+    default: 1
+  ids:
+    type: string[]
+    label: 资产 id 列表
+    description: 限定查询的资产 id 列表；缺省返回会话配置中的全部资产。
+  format:
+    type: string
+    label: 图片格式
+    description: 抓拍图片的编码格式。
+    enum: [jpg, png]
+    default: jpg
+  name:
+    type: string
+    label: 产物文件名
+    description: 抓拍产物文件名（不含目录）；缺省由服务按时间戳自动生成，非法路径字符会被清洗。
+  resolution:
+    type: vector2
+    label: 分辨率
+    description: 相机输出分辨率 [width, height]，均为正整数。
+    unit: px
+  look_at:
+    type: vector3
+    label: 注视点
+    description: 相机光轴注视的世界坐标点 [x, y, z]。
+    unit: m
+  enabled:
+    type: bool
+    label: 是否启用
+    description: true 启用该相机，false 停用推流/渲染。
+  fps:
+    type: number
+    label: 推流帧率
+    description: 相机推流/采集帧率，服务端归一化为 1..120 的整数。
+    unit: FPS
+    minimum: 1
+    maximum: 120
+  metric:
+    type: string
+    label: 指标名
+    description: 通用传感器读取的指标名称；缺省由 Kit 侧返回默认快照。
+  scene_usd:
+    type: string
+    label: 场景 USD 路径
+    description: 要加载的 USD 场景路径；缺省使用当前会话配置的 scene.scene_usd。
+  scene:
+    type: string
+    label: 场景标识
+    description: world.reset 可选的目标场景标识（保留参数，缺省复位当前会话场景）。
+
+commands:
+  - kind: arm.move_pose
+    label: 末端位姿运动
+    category: arm
+    description: 末端/工具 Prim 移动到指定位姿（IK 求解 + 关节插值动画）。
+    capabilities: [arm.move_joints]
+    flags: {animated: true}
+    timeout: {default_s: 10.0, per_duration_s: 3.0}
+    required: [target, position]
+    fields: [target, position, orientation, duration]
+
+  - kind: arm.move_by
+    label: 末端相对移动
+    category: arm
+    description: 末端（或目标 Prim）相对当前位姿沿世界坐标系移动 delta。
+    capabilities: [arm.move_joints]
+    flags: {animated: true}
+    timeout: {default_s: 10.0, per_duration_s: 3.0}
+    required: [target]
+    fields: [target, duration]
+    params: [delta]
+
+  - kind: arm.approach_object
+    label: 接近物体
+    category: arm
+    description: 末端移动到目标物体当前位置正上方 height 米。
+    capabilities: [arm.move_joints]
+    flags: {animated: true}
+    timeout: {default_s: 10.0, per_duration_s: 3.0}
+    required: [target, height]
+    fields: [target, height, duration]
+
+  - kind: arm.move_joints
+    label: 关节空间运动
+    category: arm
+    description: 关节空间移动到目标关节角（弧度）。
+    capabilities: [arm.move_joints]
+    flags: {animated: true}
+    timeout: {default_s: 10.0, per_duration_s: 3.0}
+    required: [target, joints]
+    fields: [target, duration]
+    params: [joints, max_speed_rad_s]
+
+  - kind: arm.home
+    label: 机械臂回零
+    category: arm
+    description: 机械臂回到安全/预设位姿（默认 home，或会话 grasp_poses 中的命名位姿）。
+    capabilities: [arm.move_joints]
+    flags: {animated: true}
+    timeout: {default_s: 10.0, per_duration_s: 3.0}
+    required: []
+    fields: [target, duration]
+    params: [pose, position]
+
+  - kind: arm.stop
+    label: 机械臂停止
+    category: arm
+    description: 立即停止机械臂/夹爪/物体动画（急停与取消动作用），保留当前位姿。
+    flags: {control: true, interrupt: true}
+    timeout: {default_s: 3.0}
+    required: []
+    fields: [target]
+
+  - kind: arm.set_gripper
+    label: 夹爪开合
+    category: arm
+    description: 开合夹爪；闭合接触物体时停在接触开合度并记录夹持对象。
+    capabilities: [arm.gripper]
+    flags: {animated: true}
+    timeout: {default_s: 8.0, per_duration_s: 3.0}
+    required: [target, value]
+    fields: [target, value, duration]
+
+  - kind: object.move
+    label: 移动物体
+    category: object
+    description: 移动物体到指定位姿；被夹持时随夹爪/机械臂联动。
+    flags: {animated: true}
+    timeout: {default_s: 10.0, per_duration_s: 3.0}
+    required: [target, position]
+    fields: [target, position, orientation, duration]
+
+  - kind: object.move_by
+    label: 物体相对移动
+    category: object
+    description: 物体相对当前位置移动 delta；被夹持时随夹爪/机械臂联动。
+    flags: {animated: true}
+    timeout: {default_s: 10.0, per_duration_s: 3.0}
+    required: [target]
+    fields: [target, duration]
+    params: [delta]
+
+  - kind: object.drop
+    label: 释放掉落物体
+    category: object
+    description: 张开夹爪并释放/掉落物体。
+    flags: {animated: true}
+    timeout: {default_s: 10.0, per_duration_s: 3.0}
+    required: [target]
+    fields: [target, position, orientation, height, duration]
+
+  - kind: object.reset_pose
+    label: 物体位姿复位
+    category: object
+    description: 把物体复位到会话配置的 initial_pose。
+    required: [target]
+    fields: [target]
+
+  - kind: object.get_pose
+    label: 查询物体位姿
+    category: query
+    description: 读取物体当前世界位姿。
+    flags: {read_only: true}
+    timeout: {default_s: 5.0}
+    required: [target]
+    fields: [target]
+
+  - kind: robot.get_state
+    label: 查询机器人状态
+    category: query
+    description: 读取机械臂关节角、夹爪开合度、夹持对象与工具位姿。
+    flags: {read_only: true}
+    timeout: {default_s: 5.0}
+    required: []
+    fields: [target]
+
+  - kind: scene.get_state
+    label: 查询仿真状态
+    category: query
+    description: 读取场景资产位姿、暂停状态与仿真时钟快照。
+    flags: {read_only: true}
+    timeout: {default_s: 5.0}
+    required: []
+    params: [ids]
+
+  - kind: camera.capture
+    label: 相机抓拍
+    category: sensor
+    description: 抓拍当前帧（相机资产或视口）并保存为任务产物。
+    capabilities: [camera.capture]
+    timeout: {default_s: 10.0}
+    required: []
+    fields: [target]
+    field_overrides:
+      target:
+        description: 相机资产 id；缺省为 viewport（当前视口）。
+        default: viewport
+    params: [format, name]
+
+  - kind: camera.configure
+    label: 相机参数配置
+    category: sensor
+    description: 运行时修改相机参数（分辨率/使能/朝向/帧率）。
+    capabilities: [camera.capture]
+    timeout: {default_s: 5.0}
+    required: [target]
+    fields: [target]
+    params: [resolution, look_at, position, enabled, fps]
+
+  - kind: sensor.read
+    label: 传感器读取
+    category: sensor
+    description: 通用传感器读取（相机/激光/IMU 等，按会话传感器能力扩展）。
+    flags: {read_only: true}
+    timeout: {default_s: 5.0}
+    required: [target]
+    fields: [target]
+    params: [metric]
+
+  - kind: world.pause
+    label: 暂停仿真
+    category: world
+    description: 暂停仿真（冻结运动学动画时钟并暂停 timeline）。
+    flags: {control: true}
+    timeout: {default_s: 5.0}
+    required: []
+
+  - kind: world.resume
+    label: 恢复仿真
+    category: world
+    description: 恢复仿真时钟。
+    flags: {control: true}
+    timeout: {default_s: 5.0}
+    required: []
+
+  - kind: world.step
+    label: 仿真单步
+    category: world
+    description: 推进指定帧数（暂停时按帧手动步进）。
+    flags: {control: true}
+    timeout: {default_s: 10.0}
+    required: []
+    params: [frames]
+
+  - kind: world.reset
+    label: 复位仿真场景
+    category: world
+    description: 复位场景：清空动画与夹持，物体回到 initial_pose，机械臂回零。
+    flags: {control: true, interrupt: true}
+    timeout: {default_s: 15.0}
+    required: []
+    params: [scene]
+
+  - kind: world.load_scene
+    label: 加载场景 USD
+    category: world
+    description: 重新加载场景 USD（会话 scene.scene_usd 或 params.scene_usd）。
+    flags: {control: true, interrupt: true}
+    timeout: {default_s: 60.0}
+    required: []
+    params: [scene_usd]

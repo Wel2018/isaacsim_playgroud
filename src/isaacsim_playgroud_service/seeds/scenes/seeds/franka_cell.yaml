@@ -1,0 +1,117 @@
+schema: isaacsim-scene/v1
+id: franka_cell
+name: Franka A→B 叠放工作台
+description: Franka 机械臂从 A 位抓取方块，搬运至 B 位并叠放到已有方块上；含俯视观察相机。
+usd: scenes/franka_cell.usda
+session_id: ''
+resources:
+- id: arm_l
+  prim_path: /World/Franka
+  type: robot_arm
+  label: Franka 机械臂
+  ops:
+  - ee_up
+  - ee_down
+  - ee_above_object
+  - ee_home
+  - gripper_open
+  - gripper_close
+  position_hint:
+  - 0.0
+  - 0.0
+  - 0.0
+- id: block_a
+  prim_path: /World/block_a
+  type: cube
+  label: 方块 A（待抓取）
+  ops:
+  - move_by
+  - reset_pose
+  - get_pose
+  position_hint:
+  - 0.55
+  - 0.0
+  - 0.025
+- id: block_b
+  prim_path: /World/block_b
+  type: cube
+  label: 方块 B（叠放底座）
+  ops:
+  - move_by
+  - reset_pose
+  - get_pose
+  position_hint:
+  - 0.55
+  - 0.25
+  - 0.025
+- id: cam_overhead
+  prim_path: /World/Cameras/overhead
+  type: camera
+  label: 俯视相机
+  ops:
+  - capture
+  position_hint:
+  - 1.55
+  - -0.8
+  - 1.05
+instructions:
+- id: stack_a_on_b
+  name: 抓取方块 A 搬运到 B 并叠放
+  description: 张开夹爪 → 到达 A 上方 5cm → 下移 5cm 抓取 → 抬升 10cm → 平移到 B 上方（+Y 25cm）→ 下移 5cm
+    叠放 → 释放并退回
+  steps:
+  - id: open_gripper
+    name: 张开夹爪
+    resource: arm_l
+    op: gripper_open
+    params: {}
+  - id: approach_a
+    name: 末端到达 A 上方 5cm
+    resource: arm_l
+    op: ee_above_object
+    params:
+      object: block_a
+      height: 0.05
+  - id: descend_a
+    name: 末端下移 5cm 到抓取位
+    resource: arm_l
+    op: ee_down
+    params:
+      distance: 0.05
+  - id: grasp_a
+    name: 闭合夹爪抓取 A
+    resource: arm_l
+    op: gripper_close
+    params: {}
+  - id: lift_a
+    name: 抬升 A 10cm
+    resource: block_a
+    op: move_by
+    params:
+      axis: up
+      distance: 0.1
+  - id: carry_to_b
+    name: 平移 A 到 B 上方（+Y 25cm）
+    resource: block_a
+    op: move_by
+    params:
+      axis: back
+      distance: 0.25
+  - id: lower_on_b
+    name: 下移 A 5cm 叠放到 B
+    resource: block_a
+    op: move_by
+    params:
+      axis: down
+      distance: 0.05
+  - id: release_a
+    name: 张开夹爪释放 A
+    resource: arm_l
+    op: gripper_open
+    params: {}
+  - id: retreat
+    name: 末端上移 15cm 退回
+    resource: arm_l
+    op: ee_up
+    params:
+      distance: 0.15

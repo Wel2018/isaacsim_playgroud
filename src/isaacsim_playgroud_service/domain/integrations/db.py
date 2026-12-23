@@ -32,6 +32,8 @@ from .db_models import (
 #: integration_settings 中使用的键。
 SETTING_NODE_GROUP = "node_types_group"
 SETTING_ROBOT_DEFINITION = "robot_definition"
+#: 命令目录的非行级 meta（flags_meta/category_meta/field_docs）。
+SETTING_COMMAND_META = "command_catalog_meta_v1"
 
 
 def _dumps(value: Any) -> str:
@@ -58,6 +60,49 @@ class IntegrationDB:
     def init(self) -> None:
         with self._lock:
             init_db()
+            self.ensure_columns()
+
+    def ensure_columns(self) -> None:
+        """对已存在的旧库做轻量补列（create_all 不会给老表加列）。幂等。"""
+        required = {
+            "atomic_commands": {
+                "label": "ALTER TABLE atomic_commands ADD COLUMN label VARCHAR DEFAULT ''",
+                "timeout_per_duration_s": (
+                    "ALTER TABLE atomic_commands "
+                    "ADD COLUMN timeout_per_duration_s FLOAT DEFAULT 0.0"
+                ),
+            },
+        }
+        with self._lock, session_scope() as session:
+            for table, columns in required.items():
+                existing = {
+                    str(row[1])
+                    for row in session.exec(text(f"PRAGMA table_info({table})")).all()
+                }
+                if not existing:
+                    # 表尚不存在（create_all 已建新表，理论上不会走到）；跳过。
+                    continue
+                for name, ddl in columns.items():
+                    if name not in existing:
+                        session.exec(text(ddl))
+
+    def rename_command_kind(
+        self, old_kind: str, new_kind: str, *, category: str | None = None
+    ) -> bool:
+        """命令 kind 主键迁移（旧名 -> 新名，一次性数据迁移）。
+
+        同时清空 aliases_json：新设计不保留命令别名。可选地把 category 一并改派
+        （如 set_gripper 从 gripper 并入 arm）。返回是否实际更新。
+        """
+        with self._lock, session_scope() as session:
+            row = session.get(AtomicCommandRow, old_kind)
+            if row is None or session.get(AtomicCommandRow, new_kind) is not None:
+                return False
+            row.kind = new_kind
+            if category is not None:
+                row.category = category
+            row.updated_at = time.time()
+            return True
 
     def close(self) -> None:
         with self._lock:
@@ -102,16 +147,17 @@ class IntegrationDB:
         now = time.time()
         row = AtomicCommandRow(
             kind=item["kind"],
+            label=item.get("label", ""),
             display_name=item.get("display_name", ""),
             category=item.get("category", ""),
             description=item.get("description", ""),
-            aliases_json=_dumps(item.get("aliases", [])),
             capabilities_json=_dumps(item.get("capabilities", [])),
             read_only=int(item.get("read_only", False)),
             animated=int(item.get("animated", False)),
             control=int(item.get("control", False)),
             interrupt=int(item.get("interrupt", False)),
             default_timeout_s=float(item.get("default_timeout_s", 10.0)),
+            timeout_per_duration_s=float(item.get("timeout_per_duration_s", 0.0)),
             required_json=_dumps(item.get("required", [])),
             fields_json=_dumps(item.get("fields", {})),
             param_fields_json=_dumps(item.get("param_fields", {})),
@@ -133,10 +179,12 @@ class IntegrationDB:
             "param_fields": "param_fields_json",
         }
         scalar_fields = {
+            "label": "label",
             "display_name": "display_name",
             "category": "category",
             "description": "description",
             "default_timeout_s": "default_timeout_s",
+            "timeout_per_duration_s": "timeout_per_duration_s",
             "is_active": "is_active",
         }
         with self._lock, session_scope() as session:
@@ -157,20 +205,30 @@ class IntegrationDB:
                 row.updated_at = time.time()
         return True
 
+    def delete_command(self, kind: str) -> bool:
+        """删除一条原子命令行；返回是否命中。"""
+        with self._lock, session_scope() as session:
+            row = session.get(AtomicCommandRow, kind)
+            if row is None:
+                return False
+            session.delete(row)
+            return True
+
     @staticmethod
     def _command_row(row: AtomicCommandRow) -> dict[str, Any]:
         return {
             "kind": row.kind,
+            "label": row.label,
             "display_name": row.display_name,
             "category": row.category,
             "description": row.description,
-            "aliases": _loads(row.aliases_json, []),
             "capabilities": _loads(row.capabilities_json, []),
             "read_only": bool(row.read_only),
             "animated": bool(row.animated),
             "control": bool(row.control),
             "interrupt": bool(row.interrupt),
             "default_timeout_s": row.default_timeout_s,
+            "timeout_per_duration_s": row.timeout_per_duration_s,
             "required": _loads(row.required_json, []),
             "fields": _loads(row.fields_json, {}),
             "param_fields": _loads(row.param_fields_json, {}),

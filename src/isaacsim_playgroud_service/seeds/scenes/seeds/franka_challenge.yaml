@@ -1,0 +1,283 @@
+schema: isaacsim-scene/v1
+id: franka_challenge
+name: Franka 挑战工作台（滑落重抓 · 偏移二次对齐）
+description: 在带 USD Physics（碰撞/刚体/质量/摩擦地面）的工作台重演 A→B 叠放；挑战指令会在运输途中让夹爪快速松开闭合导致方块滑落，需按实际落点重新夹取，叠放时再注入随机 XY 偏移导致未对齐，最后二次对准完成叠放。
+usd: scenes/franka_challenge.usda
+session_id: ''
+resources:
+- id: arm_l
+  prim_path: /World/Franka
+  type: robot_arm
+  label: Franka 机械臂
+  ops:
+  - ee_up
+  - ee_down
+  - ee_above_object
+  - ee_home
+  - gripper_open
+  - gripper_close
+  position_hint:
+  - 0.0
+  - 0.0
+  - 0.0
+- id: block_a
+  prim_path: /World/block_a
+  type: cube
+  label: 方块 A（挑战搬运对象 · 刚体）
+  ops:
+  - move_by
+  - reset_pose
+  - get_pose
+  position_hint:
+  - 0.55
+  - 0.0
+  - 0.025
+- id: block_b
+  prim_path: /World/block_b
+  type: cube
+  label: 方块 B（叠放底座 · 刚体）
+  ops:
+  - move_by
+  - reset_pose
+  - get_pose
+  position_hint:
+  - 0.55
+  - 0.25
+  - 0.025
+- id: cam_overhead
+  prim_path: /World/Cameras/overhead
+  type: camera
+  label: 俯视相机
+  ops:
+  - capture
+  position_hint:
+  - 1.55
+  - -0.8
+  - 1.05
+instructions:
+- id: stack_a_on_b
+  name: 基础流程：抓取 A 搬运到 B 并叠放
+  description: 与 franka_cell 相同的基准抓放流程，用于验证物理版场景的抓取/叠放基线；运行前可先在执行中心点击「重置场景」。
+  steps:
+  - id: open_gripper
+    name: 张开夹爪
+    resource: arm_l
+    op: gripper_open
+    params: {}
+  - id: approach_a
+    name: 末端到达 A 上方 5cm
+    resource: arm_l
+    op: ee_above_object
+    params:
+      object: block_a
+      height: 0.05
+  - id: descend_a
+    name: 末端下移 5cm 到抓取位
+    resource: arm_l
+    op: ee_down
+    params:
+      distance: 0.05
+  - id: grasp_a
+    name: 闭合夹爪抓取 A
+    resource: arm_l
+    op: gripper_close
+    params: {}
+  - id: lift_a
+    name: 抬升 A 10cm
+    resource: block_a
+    op: move_by
+    params:
+      axis: up
+      distance: 0.1
+  - id: carry_to_b
+    name: 平移 A 到 B 上方（+Y 25cm）
+    resource: block_a
+    op: move_by
+    params:
+      axis: back
+      distance: 0.25
+  - id: lower_on_b
+    name: 下移 A 5cm 叠放到 B
+    resource: block_a
+    op: move_by
+    params:
+      axis: down
+      distance: 0.05
+  - id: release_a
+    name: 张开夹爪释放 A
+    resource: arm_l
+    op: gripper_open
+    params: {}
+  - id: retreat
+    name: 末端上移 15cm 退回
+    resource: arm_l
+    op: ee_up
+    params:
+      distance: 0.15
+- id: challenge_slip_realign
+  name: 挑战：运输滑落重抓 + 随机偏移叠放二次对齐
+  description: >-
+    全流程：初次抓取 A 并抬升 → 搬运到中途时夹爪快速松开再闭合（slip），A 带随机水平速度滑落到地面 →
+    按 A 的实际落点重新接近、下移、夹取并抬升 → 用绝对位姿把 A 搬到 B 正上方 →
+    释放时注入最大 3cm 的随机 XY 偏移（random_offset_xy），A 未对齐地搁在 B 上 →
+    再次接近偏移后的 A、重新夹取、抬升并回中到精确叠放位 → 精确释放、退回并抓拍结果。
+    随机性全部在 Kit 扩展层用 Python random 实现，任务 YAML 保持静态可编译。运行前建议先「重置场景」。
+  steps:
+  # ---- 阶段 1：初次抓取方块 A ----
+  - id: c1_open_gripper
+    name: 张开夹爪
+    resource: arm_l
+    op: gripper_open
+    params: {}
+  - id: c1_approach_a
+    name: 到达 A 上方 5cm
+    resource: arm_l
+    op: ee_above_object
+    params:
+      object: block_a
+      height: 0.05
+  - id: c1_descend_a
+    name: 下移 5cm 到抓取位
+    resource: arm_l
+    op: ee_down
+    params:
+      distance: 0.05
+  - id: c1_grasp_a
+    name: 闭合夹爪抓取 A
+    resource: arm_l
+    op: gripper_close
+    params: {}
+  - id: c1_lift_a
+    name: 抬升 A 10cm
+    resource: block_a
+    op: move_by
+    params:
+      axis: up
+      distance: 0.1
+  # ---- 阶段 2：搬运中途「快速松开→闭合」，A 滑落 ----
+  - id: c2_carry_halfway
+    name: 夹持 A 平移到 A→B 路径中段（+Y 12cm）
+    resource: block_a
+    op: object.move_by
+    duration: 1.1
+    params:
+      delta: [0.0, 0.12, 0.0]
+  - id: c2_slip_drop
+    name: 恶作剧：夹爪快速松开再闭合，A 打滑坠落
+    resource: block_a
+    op: object.drop
+    duration: 1.0
+    params:
+      slip: true
+      scripted_fall: true
+      slip_speed_xy: 0.1
+      slip_speed_min: 0.03
+  # ---- 阶段 3：按滑落后的实际落点重新夹取 ----
+  - id: c3_open_gripper
+    name: 重抓前张开夹爪（slip 后夹爪处于闭合态，必须先张开避免碰撞保护抬升导致夹空穿模）
+    resource: arm_l
+    op: gripper_open
+    params: {}
+  - id: c3_approach_fallen
+    name: 重新到达滑落 A 的上方 5cm（读取实时位姿）
+    resource: arm_l
+    op: ee_above_object
+    params:
+      object: block_a
+      height: 0.05
+  - id: c3_descend_regrasp
+    name: 下移 5cm 到重新抓取位
+    resource: arm_l
+    op: ee_down
+    params:
+      distance: 0.05
+  - id: c3_regrasp_a
+    name: 重新闭合夹爪抓取 A
+    resource: arm_l
+    op: gripper_close
+    params: {}
+  - id: c3_lift_regrasp
+    name: 重新抬升 A 10cm
+    resource: block_a
+    op: move_by
+    params:
+      axis: up
+      distance: 0.1
+  # ---- 阶段 4：绝对位姿搬运到 B 正上方，消除滑落累计偏差 ----
+  - id: c4_move_above_b
+    name: 精准移动 A 到 B 正上方（中心 0.55,0.25,0.125）
+    resource: block_a
+    op: object.move
+    duration: 1.6
+    params:
+      position: [0.55, 0.25, 0.125]
+  # ---- 阶段 5：带随机 XY 偏移释放，叠放未对齐 ----
+  - id: c5_misaligned_drop
+    name: 带最大 3cm 随机 XY 偏移释放 A（故意没对齐）
+    resource: block_a
+    op: object.drop
+    duration: 1.0
+    params:
+      position: [0.55, 0.25, 0.075]
+      height: 0.02
+      random_offset_xy: 0.03
+      scripted_fall: true
+  # ---- 阶段 6：二次对齐 ----
+  - id: c6_open_gripper
+    name: 二次夹取前张开夹爪（上一步释放后夹爪保持张开，显式张开保证重抓几何正确）
+    resource: arm_l
+    op: gripper_open
+    params: {}
+  - id: c6_approach_offset
+    name: 到达未对齐 A 的上方 5cm（读取偏移后实际位姿）
+    resource: arm_l
+    op: ee_above_object
+    params:
+      object: block_a
+      height: 0.05
+  - id: c6_descend_align
+    name: 下移 5cm 到二次抓取位
+    resource: arm_l
+    op: ee_down
+    params:
+      distance: 0.05
+  - id: c6_grasp_offset
+    name: 二次闭合夹爪抓取未对齐的 A
+    resource: arm_l
+    op: gripper_close
+    params: {}
+  - id: c6_lift_recenter
+    name: 抬升并回中到精确叠放位上方（0.55,0.25,0.13）
+    resource: block_a
+    op: object.move
+    duration: 1.4
+    params:
+      position: [0.55, 0.25, 0.13]
+  - id: c6_lower_aligned
+    name: 下移到精确叠放高度（0.55,0.25,0.075）
+    resource: block_a
+    op: object.move
+    duration: 1.1
+    params:
+      position: [0.55, 0.25, 0.075]
+  - id: c6_release_final
+    name: 无偏移精确释放 A 完成对齐叠放
+    resource: block_a
+    op: object.drop
+    duration: 0.8
+    params:
+      position: [0.55, 0.25, 0.075]
+      height: 0.005
+      scripted_fall: true
+  - id: c7_retreat
+    name: 末端上移 15cm 退回
+    resource: arm_l
+    op: ee_up
+    params:
+      distance: 0.15
+  - id: c7_capture
+    name: 抓拍最终对齐结果
+    resource: cam_overhead
+    op: capture
+    params:
+      name: challenge_aligned

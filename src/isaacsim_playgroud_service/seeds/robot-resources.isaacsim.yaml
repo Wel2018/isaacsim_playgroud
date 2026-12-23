@@ -1,0 +1,49 @@
+# isaacsim_playgroud_service 提供的资源定义模板；REST 端点 + WS 回执。
+name: Isaac Sim 仿真设备
+description: Isaac Sim 仿真机械臂与夹爪的型号、端点、能力及实例
+
+servers:
+  isaacsim_playgroud_service:
+    ip: 127.0.0.1
+    port: 18100
+
+models:
+  franka-sim:
+    kind: robot_arm
+    description: Isaac Sim Franka 仿真机械臂
+    endpoints:
+      command:
+        protocol: rest
+        method: POST
+        server: isaacsim_playgroud_service
+        service_interface: ""
+        call_type: service
+      gripper:
+        protocol: rest
+        method: POST
+        server: isaacsim_playgroud_service
+        service_interface: ""
+        call_type: service
+    capabilities:
+      arm.move_joints: { endpoint: command, request_params: {}, description: 机械臂关节路径规划 }
+      arm.gripper: { endpoint: gripper, request_params: {}, description: 夹爪张开与闭合 }
+
+resources:
+  - uuid: 3c9f1a55-7b2e-4d80-9f31-8a2c6d4e7011
+    code: arm_l
+    display_name: 左臂仿真
+    model: franka-sim
+    description: 会话配置中的 arm_l 机械臂实例
+    is_enabled: true
+    endpoints:
+      command: /api/v1/runtime/command
+      gripper: /api/v1/runtime/command
+  - uuid: 3c9f1a55-7b2e-4d80-9f31-8a2c6d4e7012
+    code: arm_r
+    display_name: 右臂仿真
+    model: franka-sim
+    description: 会话配置中的 arm_r 机械臂实例
+    is_enabled: true
+    endpoints:
+      command: /api/v1/runtime/command
+      gripper: /api/v1/runtime/command

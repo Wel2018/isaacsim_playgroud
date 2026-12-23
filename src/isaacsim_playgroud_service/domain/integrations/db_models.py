@@ -32,16 +32,19 @@ class AtomicCommandRow(AppSQLModel, table=True):
     __tablename__ = "atomic_commands"
 
     kind: str = Field(primary_key=True)
+    #: 中文短名（与出厂种子 label 对齐；网页可通过 display_name 覆盖展示名）。
+    label: str = Field(default="")
     display_name: str = Field(default="")
     category: str = Field(default="")
     description: str = Field(default="")
-    aliases_json: str = Field(default="[]")
     capabilities_json: str = Field(default="[]")
     read_only: int = Field(default=0)
     animated: int = Field(default=0)
     control: int = Field(default=0)
     interrupt: int = Field(default=0)
     default_timeout_s: float = Field(default=10.0)
+    #: 运动类超时随 duration 放宽系数（0 表示不放宽）。
+    timeout_per_duration_s: float = Field(default=0.0)
     required_json: str = Field(default="[]")
     fields_json: str = Field(default="{}")
     param_fields_json: str = Field(default="{}")

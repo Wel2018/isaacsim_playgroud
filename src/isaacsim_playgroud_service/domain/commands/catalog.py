@@ -2,15 +2,20 @@
 
 命令统一归一化为扁平结构（字段 + params），供服务端作业队列与 Kit 处理器使用。
 
-目录事实源是 YAML 文件 ``configs/commands/atomic-commands.yaml``（见
-:func:`catalog_file_candidates` 的查找顺序），加载器带 mtime 热缓存；
+运行时目录的唯一事实源是数据库 ``atomic_commands`` 表与
+``integration_settings['command_catalog_meta_v1']``（见
+:func:`get_catalog`）；数据库为空/缺表/旧库未迁移时，回退到随包发布的出厂种子
+``seeds/commands/atomic-commands.yaml`` 编译的内存目录，保证模块导入期安全。
+``configs/commands/atomic-commands.yaml`` 仅是数据库导出的生成物。
 本模块只保留无法数据化的参数校验/归一化逻辑（类型、范围、向量长度以及各 kind
-的特化分支）。集成中心数据库 ``atomic_commands`` 表仅是网页可编辑的展示覆盖层，
-不参与 :func:`normalize_command` 的身份与契约判定。
+的特化分支）。
+
+命名规范：``<域>.<动作>``，机械臂（含夹爪）统一为 ``arm.*``，场景物体为
+``object.*``；不提供命令别名，输入 kind 必须与规范名完全一致。
 
 新增原语需要：
 
-1. 在 ``atomic-commands.yaml`` 增加一条命令元数据；
+1. 在包内种子 ``atomic-commands.yaml`` 增加一条命令元数据（或通过 DB 种子）；
 2. 在 Kit 侧 ``session_stage.py`` 的处理器注册表中实现同名 handler；
 3. 如存在无法用字段声明表达的跨字段校验，在本模块补特化分支。
 """
@@ -26,10 +31,13 @@ from typing import Any
 
 import yaml
 
-from ...config import configs_dir, project_root
+from ...config import configs_dir, package_seeds_dir
 
-#: 目录 YAML 相对 configs 根的位置。
+#: 目录 YAML 相对种子/configs 根的位置。
 CATALOG_RELATIVE_PATH = Path("commands") / "atomic-commands.yaml"
+
+#: 命令目录 meta 在 integration_settings 中的键。
+COMMAND_META_SETTING_KEY = "command_catalog_meta_v1"
 
 
 class CommandValidationError(ValueError):
@@ -49,9 +57,8 @@ class CommandSpec:
     kind: str
     category: str
     description: str
-    #: 中文短名（展示用，权威源为 YAML label）。
+    #: 中文短名（展示用，权威源为 DB label 列 / 出厂种子 label）。
     label: str = ""
-    aliases: tuple[str, ...] = ()
     capabilities: tuple[str, ...] = ()
     read_only: bool = False
     animated: bool = False
@@ -86,25 +93,6 @@ class CommandCatalog:
     field_docs: dict[str, dict[str, Any]]
     source_path: Path
     warning: str | None = None
-
-
-def catalog_file_candidates() -> list[Path]:
-    """YAML 目录候选路径（按优先级，去重）。
-
-    1. ``$ISAACSIM_SERVICE_CONFIG_DIR/commands/atomic-commands.yaml``（测试/部署覆盖）；
-    2. 随仓库发布的 ``<project_root>/configs/commands/atomic-commands.yaml``。
-
-    即使环境变量把 config 目录指向空的临时目录，也能回退到仓库内的权威文件。
-    """
-    candidates = [
-        configs_dir() / CATALOG_RELATIVE_PATH,
-        project_root() / "configs" / CATALOG_RELATIVE_PATH,
-    ]
-    unique: list[Path] = []
-    for path in candidates:
-        if path not in unique:
-            unique.append(path)
-    return unique
 
 
 def _resolve_field_refs(
@@ -176,7 +164,6 @@ def _compile_catalog(raw: dict[str, Any], source_path: Path) -> CommandCatalog:
         if not isinstance(timeout, dict):
             raise ValueError(f"命令 {kind} 的 timeout 必须是对象")
 
-        aliases = tuple(str(a) for a in (item.get("aliases") or []))
         capabilities = tuple(str(c) for c in (item.get("capabilities") or []))
         required = tuple(str(r) for r in (item.get("required") or []))
         fields = _resolve_field_refs(
@@ -200,7 +187,6 @@ def _compile_catalog(raw: dict[str, Any], source_path: Path) -> CommandCatalog:
                 category=str(item.get("category") or ""),
                 description=str(item.get("description") or ""),
                 label=str(item.get("label") or ""),
-                aliases=aliases,
                 capabilities=capabilities,
                 read_only=bool(flags.get("read_only", False)),
                 animated=bool(flags.get("animated", False)),
@@ -214,13 +200,7 @@ def _compile_catalog(raw: dict[str, Any], source_path: Path) -> CommandCatalog:
             )
         )
 
-    by_kind: dict[str, CommandSpec] = {}
-    for spec in specs:
-        by_kind[spec.kind] = spec
-        for alias in spec.aliases:
-            if alias in by_kind:
-                raise ValueError(f"命令别名冲突：{alias}")
-            by_kind[alias] = spec
+    by_kind: dict[str, CommandSpec] = {spec.kind: spec for spec in specs}
 
     return CommandCatalog(
         specs=tuple(specs),
@@ -236,48 +216,105 @@ def _compile_catalog(raw: dict[str, Any], source_path: Path) -> CommandCatalog:
     )
 
 
+# ---------------------------------------------------------------------------
+# 出厂种子 YAML（仅用于空库自愈与导入期兜底；运行时权威是数据库）
+# ---------------------------------------------------------------------------
+
+SEED_CATALOG_PATH = package_seeds_dir() / CATALOG_RELATIVE_PATH
+
+
+def load_seed_raw(path: Path | None = None) -> dict[str, Any]:
+    """读取并解析包内出厂命令种子（不做字段引用编译）。"""
+    target = path or SEED_CATALOG_PATH
+    try:
+        raw = yaml.safe_load(target.read_text(encoding="utf-8"))
+    except yaml.YAMLError as exc:
+        raise ValueError(f"原子命令种子 YAML 解析失败 {target}: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise ValueError(f"原子命令种子 YAML 顶层必须是对象：{target}")
+    return raw
+
+
+def compile_seed_catalog(path: Path | None = None) -> CommandCatalog:
+    """把出厂种子 YAML 编译为内存目录（DB 不可用时的兜底）。"""
+    target = path or SEED_CATALOG_PATH
+    return _compile_catalog(load_seed_raw(target), target)
+
+
+def _catalog_from_db(rows: list[dict[str, Any]], meta: dict[str, Any]) -> CommandCatalog:
+    specs: list[CommandSpec] = []
+    for row in rows:
+        kind = str(row.get("kind") or "").strip()
+        if not kind:
+            continue
+        specs.append(
+            CommandSpec(
+                kind=kind,
+                category=str(row.get("category") or ""),
+                description=str(row.get("description") or ""),
+                label=str(row.get("label") or row.get("display_name") or kind),
+                capabilities=tuple(str(c) for c in (row.get("capabilities") or [])),
+                read_only=bool(row.get("read_only")),
+                animated=bool(row.get("animated")),
+                control=bool(row.get("control")),
+                interrupt=bool(row.get("interrupt")),
+                default_timeout_s=float(row.get("default_timeout_s", 10.0) or 10.0),
+                timeout_per_duration_s=float(row.get("timeout_per_duration_s") or 0.0),
+                required=tuple(str(r) for r in (row.get("required") or [])),
+                fields=dict(row.get("fields") or {}),
+                param_fields=dict(row.get("param_fields") or {}),
+            )
+        )
+    return CommandCatalog(
+        specs=tuple(specs),
+        by_kind={spec.kind: spec for spec in specs},
+        kinds=frozenset(spec.kind for spec in specs),
+        read_only_kinds=frozenset(spec.kind for spec in specs if spec.read_only),
+        control_kinds=frozenset(spec.kind for spec in specs if spec.control),
+        interrupt_kinds=frozenset(spec.kind for spec in specs if spec.interrupt),
+        flags_meta=dict((meta or {}).get("flags_meta") or {}),
+        category_meta=dict((meta or {}).get("category_meta") or {}),
+        field_docs=dict((meta or {}).get("field_docs") or {}),
+        source_path=configs_dir() / CATALOG_RELATIVE_PATH,
+    )
+
+
 class _CatalogCache:
-    """按 (路径, mtime_ns, size) 热缓存编译结果，对齐 resource_types 的做法。"""
+    """进程内目录缓存：写操作/种子后由 :func:`reload_catalog` 显式失效。
+
+    读取顺序：数据库 ``atomic_commands``（权威）→ 包内种子 YAML（空库/缺表/旧库
+    未迁移时的内存兜底，保证模块导入期与测试安全）。
+    """
 
     def __init__(self) -> None:
         self.lock = threading.RLock()
-        self.key: tuple[str, int, int] | None = None
         self.catalog: CommandCatalog | None = None
 
-    def _resolve_path(self) -> Path:
-        for path in catalog_file_candidates():
-            if path.is_file():
-                return path
-        searched = "\n  - ".join(str(p) for p in catalog_file_candidates())
-        raise FileNotFoundError(f"未找到原子命令目录文件，已查找：\n  - {searched}")
-
     def get(self) -> CommandCatalog:
-        path = self._resolve_path()
-        try:
-            stat = path.stat()
-            key = (str(path), stat.st_mtime_ns, stat.st_size)
-        except OSError as exc:
-            raise FileNotFoundError(f"无法读取原子命令目录：{path}: {exc}") from exc
         with self.lock:
-            if self.key == key and self.catalog is not None:
+            if self.catalog is not None:
                 return self.catalog
-        catalog = self._load(path)
+        catalog = self._load()
         with self.lock:
-            self.key = key
             self.catalog = catalog
         return catalog
 
-    @staticmethod
-    def _load(path: Path) -> CommandCatalog:
+    def _load(self) -> CommandCatalog:
         try:
-            raw = yaml.safe_load(path.read_text(encoding="utf-8"))
-        except yaml.YAMLError as exc:
-            raise ValueError(f"原子命令目录 YAML 解析失败 {path}: {exc}") from exc
-        return _compile_catalog(raw or {}, path)
+            # 延迟导入，避免 catalog <-> integrations.db 的包初始化循环。
+            from ..integrations.db import integration_db
+
+            rows = integration_db.list_commands()
+            if rows:
+                meta = integration_db.get_setting(COMMAND_META_SETTING_KEY, {}) or {}
+                return _catalog_from_db(rows, meta if isinstance(meta, dict) else {})
+        except Exception:
+            # 旧库缺列 / 表未建 / 引擎未初始化等：安全回退到出厂种子。
+            pass
+        return compile_seed_catalog()
 
     def reload(self) -> CommandCatalog:
         with self.lock:
-            self.key = None
             self.catalog = None
         return self.get()
 
@@ -286,12 +323,12 @@ _cache = _CatalogCache()
 
 
 def get_catalog() -> CommandCatalog:
-    """获取当前目录（按 YAML mtime 自动热重载）。"""
+    """获取当前目录（数据库权威；写操作后调 :func:`reload_catalog` 失效缓存）。"""
     return _cache.get()
 
 
 def reload_catalog() -> CommandCatalog:
-    """强制清空缓存并重新加载（测试/手工刷新用）。"""
+    """强制清空缓存并重新从数据库/种子加载（种子、写操作、测试用）。"""
     return _cache.reload()
 
 
@@ -442,17 +479,17 @@ def _validate_kind_fields(spec: CommandSpec, command: dict[str, Any], pick: Any)
     kind = spec.kind
     if spec.animated and "duration" not in command:
         command["duration"] = 1.0
-    if kind == "plan_arm" and "position" not in command:
+    if kind == "arm.move_pose" and "position" not in command:
         raise CommandValidationError(
-            "plan_arm 缺少 position", code="missing_parameter", detail="position"
+            "arm.move_pose 缺少 position", code="missing_parameter", detail="position"
         )
-    if kind == "move_object" and "position" not in command:
+    if kind == "object.move" and "position" not in command:
         raise CommandValidationError(
-            "move_object 缺少 position", code="missing_parameter", detail="position"
+            "object.move 缺少 position", code="missing_parameter", detail="position"
         )
-    if kind == "set_gripper" and "value" not in command:
+    if kind == "arm.set_gripper" and "value" not in command:
         raise CommandValidationError(
-            "set_gripper 缺少 value", code="missing_parameter", detail="value"
+            "arm.set_gripper 缺少 value", code="missing_parameter", detail="value"
         )
     if kind in {"arm.move_by", "object.move_by"}:
         delta_raw = pick("delta")
@@ -592,16 +629,15 @@ def _validate_kind_fields(spec: CommandSpec, command: dict[str, Any], pick: Any)
         command["params"] = params
 
 
-def catalog_payload() -> dict[str, Any]:
+def catalog_payload(catalog: CommandCatalog | None = None) -> dict[str, Any]:
     """供 /commands/catalog 与编排系统导入的命令目录（含中文展示元数据）。"""
-    catalog = get_catalog()
+    catalog = catalog or get_catalog()
     items: list[dict[str, Any]] = []
-    for spec in catalog.specs:
+    for index, spec in enumerate(catalog.specs):
         items.append(
             {
                 "kind": spec.kind,
                 "label": spec.label,
-                "aliases": list(spec.aliases),
                 "category": spec.category,
                 "description": spec.description,
                 "capabilities": list(spec.capabilities),
@@ -610,22 +646,65 @@ def catalog_payload() -> dict[str, Any]:
                 "control": spec.control,
                 "interrupt": spec.interrupt,
                 "default_timeout_s": spec.default_timeout_s,
+                "timeout_per_duration_s": spec.timeout_per_duration_s,
                 "required": list(spec.required),
                 "fields": spec.fields,
                 "params": spec.param_fields,
+                "sort_order": index,
             }
         )
     return {
         "schema": "isaacsim-command-catalog/v1",
+        "authority": "database",
         "source": str(catalog.source_path),
         "flags_meta": catalog.flags_meta,
         "category_meta": catalog.category_meta,
         "field_docs": catalog.field_docs,
         "kinds": [spec.kind for spec in catalog.specs],
-        "aliases": {
-            alias: spec.kind for spec in catalog.specs for alias in spec.aliases
-        },
         "commands": items,
+    }
+
+
+def catalog_export_document() -> dict[str, Any]:
+    """构造写入 ``configs/commands/atomic-commands.yaml`` 的导出文档。
+
+    与出厂种子同构（含 field_docs/meta 与每条命令的完整字段/参数文档），
+    但事实来源是数据库当前内容。
+    """
+    payload = catalog_payload()
+    return {
+        "schema": payload["schema"],
+        "version": 1,
+        "generated_from": "database",
+        "category_meta": payload["category_meta"],
+        "flags_meta": payload["flags_meta"],
+        "field_docs": payload["field_docs"],
+        "commands": [
+            {
+                "kind": item["kind"],
+                "label": item["label"],
+                "category": item["category"],
+                "description": item["description"],
+                "capabilities": item["capabilities"],
+                "flags": {
+                    name: True
+                    for name in ("read_only", "animated", "control", "interrupt")
+                    if item[name]
+                },
+                "timeout": {
+                    "default_s": item["default_timeout_s"],
+                    **(
+                        {"per_duration_s": item["timeout_per_duration_s"]}
+                        if item.get("timeout_per_duration_s")
+                        else {}
+                    ),
+                },
+                "required": item["required"],
+                "fields": item["fields"],
+                "params": item["params"],
+            }
+            for item in payload["commands"]
+        ],
     }
 
 
