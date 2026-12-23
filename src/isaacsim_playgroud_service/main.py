@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from collections.abc import AsyncIterator
+import logging
 import threading
 
 import uvicorn
@@ -35,8 +36,17 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     sessions_dir().mkdir(parents=True, exist_ok=True)
     logs_dir().mkdir(parents=True, exist_ok=True)
     init_scene_db()
-    # 集成中心：建表并把内置命令目录 / 两份 YAML 模板幂等导入数据库。
-    integration_service.ensure()
+    # 集成中心：建表、补列、迁移旧 kind，并把包内出厂种子幂等导入数据库。
+    seed_stats = integration_service.ensure()
+    if seed_stats.get("kinds_migrated"):
+        logging.getLogger(__name__).info(
+            "原子命令 kind 已迁移：%s", seed_stats["kinds_migrated"]
+        )
+    # configs/ 全部是数据库的生成物：启动时全量导出一次（失败不阻断启动）。
+    try:
+        integration_service.export_all_to_configs()
+    except Exception:  # noqa: BLE001
+        logging.getLogger(__name__).warning("启动导出 configs 失败", exc_info=True)
     # MediaMTX 托管失败不阻止服务启动，网页端会自动回退为 JPEG 帧预览。
     mediamtx.start()
     stop_event = threading.Event()

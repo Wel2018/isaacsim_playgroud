@@ -540,7 +540,13 @@ class RuntimeSettingsStore:
                     item["step"] = spec.step
                     item["integer"] = spec.integer
                 settings.append(item)
-            return {"platform": self.platform_info(), "groups": SETTING_GROUPS, "settings": settings}
+            return {
+                "platform": self.platform_info(),
+                "groups": SETTING_GROUPS,
+                "settings": settings,
+                # 供设置页把项目根前缀脱敏为「项目目录」令牌，避免在界面裸露本机绝对路径。
+                "project_root": str(config.project_root()),
+            }
 
     @staticmethod
     def platform_info() -> dict[str, Any]:
