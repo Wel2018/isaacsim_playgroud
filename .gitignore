@@ -1,0 +1,38 @@
+data/
+# 备份独立目录——不跟着 data/ 一起被清；gitignore 只防入库
+backups/
+dev/
+.omo/
+.marscode/
+.qoder/
+.trae/
+.pytest_cache/
+.reasonix/
+.playwright-mcp/
+.vscode/browse.vc.*
+
+release/
+launcher/.pids/
+build/
+
+# backend/uv.lock 必须入库：CI 跑 `uv sync --frozen`、Dockerfile.backend 也 COPY 它，
+# 干净检出要能复现同一份依赖解析（webapp 的锁由 webapp/.gitignore 自己管）。
+**/tmp/
+**/*.log
+**/*.pyc
+
+# 临时文件
+**/node_modules/
+**/dist/
+
+# 运行时
+**/.runtime/
+**/logs/
+configs/**
+web/**
+docs/**
+runtime/**
+scenes/**
+src/isaacsim_playgroud_service/web/**
+src/isaacsim_playgroud_service/kitside/**
+tests/**

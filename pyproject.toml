@@ -1,0 +1,26 @@
+[project]
+name = "isaacsim-playgroud-service"
+version = "0.2.0"
+description = "独立 Isaac Sim 仿真服务：REST 控制、WebSocket/SSE 实时通道与内建网页端"
+requires-python = ">=3.10"
+dependencies = [
+    "fastapi>=0.115,<1",
+    "uvicorn[standard]>=0.30,<1",
+    "pydantic>=2,<3",
+    "pyyaml>=6,<7",
+    "sqlmodel>=0.0.49",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8,<10",
+    "httpx>=0.27,<1",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[[tool.uv.index]]
+url = "https://mirrors.aliyun.com/pypi/simple/"
+default = true
