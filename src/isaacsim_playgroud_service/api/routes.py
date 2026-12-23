@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import base64
+import platform
 import time
 from collections import deque
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Response
 
-from ..config import SCHEMA
+from ..config import SCHEMA, isaac_root, isaacsim_version, service_version
 from ..domain.commands import command_service
 from ..domain.integrations.service import integration_service
 from ..domain.event_log import query_events
@@ -60,6 +61,19 @@ def _submit_world_command(session_id: str, command: str, *, frames: int = 0, sce
 @router.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok", "schema": SCHEMA}
+
+
+@router.get("/system/info")
+def system_info() -> dict[str, Any]:
+    """全局状态栏展示的版本/运行环境信息：服务版本、Python、Isaac Sim 安装版本与路径。"""
+    return {
+        "service_name": "isaacsim-playgroud-service",
+        "service_version": service_version(),
+        "python_version": platform.python_version(),
+        "platform": platform.platform(),
+        "isaacsim_version": isaacsim_version() or None,
+        "isaacsim_root": isaac_root(),
+    }
 
 
 @router.get("/status", response_model=StatusInfo)

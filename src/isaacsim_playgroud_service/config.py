@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 SERVICE_NAME = "isaacsim_playgroud_service"
@@ -53,9 +54,19 @@ def db_path() -> Path:
     return Path(override) if override else project_root() / "data" / "playgroud.db"
 
 
+def package_root() -> Path:
+    """Python 包根目录（src/isaacsim_playgroud_service）。"""
+    return Path(__file__).resolve().parent
+
+
+def package_seeds_dir() -> Path:
+    """随包发布的出厂种子目录（仅空库/缺行时导入，运行时以数据库为准）。"""
+    return package_root() / "seeds"
+
+
 def scene_seeds_dir() -> Path:
-    """随仓库提供的场景配置 YAML 种子目录（首次启动时导入 SQLite）。"""
-    return configs_dir() / "scenes" / "seeds"
+    """随包发布的场景配置 YAML 种子目录（首次启动时导入 SQLite）。"""
+    return package_seeds_dir() / "scenes" / "seeds"
 
 
 def scenes_dir() -> Path:
@@ -85,6 +96,41 @@ def web_dir() -> Path:
 
 def isaac_root() -> str:
     return os.getenv("ISAAC_SIM_ROOT", DEFAULT_ISAAC_ROOT)
+
+
+def service_version() -> str:
+    """服务版本：优先读已安装分发包元数据，回退源码树 pyproject.toml。"""
+    try:
+        from importlib.metadata import PackageNotFoundError, version
+
+        try:
+            return version("isaacsim-playgroud-service")
+        except PackageNotFoundError:
+            pass
+    except Exception:
+        pass
+    try:
+        import tomllib
+
+        data = tomllib.loads((project_root() / "pyproject.toml").read_text(encoding="utf-8"))
+        return str(data.get("project", {}).get("version") or "0.0.0")
+    except Exception:
+        return "0.0.0"
+
+
+def isaacsim_version() -> str:
+    """Isaac Sim 版本：读取安装根目录 VERSION 文件（首行），回退从目录名解析；未知返回空串。"""
+    root = Path(isaac_root())
+    version_file = root / "VERSION"
+    if version_file.is_file():
+        try:
+            text = version_file.read_text(encoding="utf-8", errors="ignore").strip()
+            if text:
+                return text.splitlines()[0].strip()
+        except OSError:
+            pass
+    match = re.search(r"(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)", root.name)
+    return match.group(1) if match else ""
 
 
 def live_ttl() -> float:
