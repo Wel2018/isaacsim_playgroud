@@ -29,7 +29,6 @@ build/
 **/.runtime/
 **/logs/
 configs/**
-web/**
 docs/**
 runtime/**
 scenes/**
