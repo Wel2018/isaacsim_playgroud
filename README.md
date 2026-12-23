@@ -79,6 +79,62 @@ flowchart LR
     KIT --> MM -->|"WHEP 视频流"| UI
 ```
 
+## 首次使用指南（新用户先读这一节）
+
+从零跑通只需三步：**装 Isaac Sim → 装 ffmpeg → 启动服务（前端已带构建产物，免构建）**。若只想浏览网页端与配置、暂不做真实仿真，可跳过 Isaac Sim 与 ffmpeg 直接启动服务。
+
+### ① 下载安装 Isaac Sim 6.2
+
+1. 从 NVIDIA 官网下载 **Isaac Sim 6.2 standalone（Windows 或 Linux）**：<https://docs.isaacsim.omniverse.nvidia.com/> ，解压到任意目录。
+2. 本服务内置了**默认安装路径**，请核对是否与你的实际路径一致：
+
+   | 系统 | 默认 `ISAAC_SIM_ROOT` |
+   |---|---|
+   | Windows | `D:\wk\dev\nv\isaac-sim-standalone-6.2.0-windows-x86_64` |
+   | Linux | `/home/dell/data/nv/isaac-sim-standalone-6.2.0-linux-x86_64` |
+
+   > **路径不一致时必须手动修改**：该默认值是开发机路径。若你的安装位置不同，运行前设置环境变量 `ISAAC_SIM_ROOT` 指向含 `isaac-sim.bat`（Windows）/ `isaac-sim.sh`（Linux）的目录：
+
+   ```powershell
+   # Windows（PowerShell，临时生效；写进系统环境变量可永久）
+   $env:ISAAC_SIM_ROOT = "D:\你的路径\isaac-sim-standalone-6.2.0-windows-x86_64"
+   ```
+
+   ```bash
+   # Linux（写进 ~/.bashrc 可永久）
+   export ISAAC_SIM_ROOT="/opt/nvidia/isaac-sim-standalone-6.2.0-linux-x86_64"
+   ```
+
+3. 快速验证路径是否正确：确认该目录下能找到启动器 `isaac-sim.bat` / `isaac-sim.sh`，且根目录存在 `VERSION` 文件（服务用它读取版本号）。
+
+### ② 安装 ffmpeg（用于 WebRTC 相机推流）
+
+- 从 <https://ffmpeg.org/download.html> 下载任意较新版本，解压后把 `ffmpeg(.exe)` 所在目录加入系统 `PATH`。
+- **未装也能跑**：服务会自动回退为 JPEG 帧预览，只是相机流畅度下降；装了才能获得 15–120 fps 的 WebRTC 实时预览。
+- 若 `ffmpeg` 不在 PATH，可用环境变量 `ISAACSIM_FFMPEG_BIN` 指定其绝对路径（如 `C:\tools\ffmpeg\bin\ffmpeg.exe`）。
+
+### ③ 启动服务（前端已内置，免构建）
+
+> 仓库**已自带前端构建产物**（`src/isaacsim_playgroud_service/web/`），新用户无需安装 Node.js 即可直接使用网页端。只有在你要**修改前端源码**时，才需要按文末「前端开发」一节构建。
+
+Windows：
+
+```powershell
+cd isaacsim_playgroud
+.\run.ps1        # 首次会自动用 uv 同步依赖到 .venv
+```
+
+Linux：
+
+```bash
+cd isaacsim_playgroud
+./run.sh
+```
+
+启动后打开 <http://127.0.0.1:18100> 即可。下方「快速开始」给出启动、准备场景、拉起仿真的完整细节。
+
+---
+
 ## 快速开始
 
 ### 环境要求
