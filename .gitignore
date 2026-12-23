@@ -30,7 +30,6 @@ build/
 **/logs/
 configs/**
 runtime/**
-scenes/**
 src/isaacsim_playgroud_service/web/**
 src/isaacsim_playgroud_service/kitside/**
 tests/**
