@@ -31,5 +31,8 @@ build/
 configs/**
 runtime/**
 src/isaacsim_playgroud_service/web/**
-src/isaacsim_playgroud_service/kitside/**
 tests/**
+
+# kitside 扩展自带的字体/字形资源属插件运行必需，放行 data/ 全局忽略
+!src/isaacsim_playgroud_service/kitside/**/data/
+!src/isaacsim_playgroud_service/kitside/**/data/**
