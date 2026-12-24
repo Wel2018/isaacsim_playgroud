@@ -15,8 +15,11 @@
 
 新增原语需要：
 
-1. 在包内种子 ``atomic-commands.yaml`` 增加一条命令元数据（或通过 DB 种子）；
-2. 在 Kit 侧 ``session_stage.py`` 的处理器注册表中实现同名 handler；
+1. 在包内种子 ``atomic-commands.yaml`` 增加一条命令元数据（或通过网页集成中心/DB）；
+2. 在 Kit 侧 ``kitside/exts/isaacsim.playgroud/isaacsim_playgroud/commands/`` 新包中，
+   按 ``<域>/<动作>.py`` 新增一个 Mixin 处理器（方法 ``_cmd_<域>_<动作>``），
+   加入对应域 ``__init__.py`` 的聚合 Mixin，并在 ``registry.py`` 的
+   ``COMMAND_HANDLERS`` 注册 ``"<域>.<动作>"``；分发器见 ``commands/dispatcher.py``；
 3. 如存在无法用字段声明表达的跨字段校验，在本模块补特化分支。
 """
 
