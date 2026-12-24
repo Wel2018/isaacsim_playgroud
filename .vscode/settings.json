@@ -1,0 +1,43 @@
+{
+  // ---- Python 解释器：Isaac Sim 6.2 自带 Kit Python（实际运行仍走 start-isaacsim.ps1）----
+  "python.defaultInterpreterPath": "D:/wk/dev/nv/isaac-sim-standalone-6.2.0-windows-x86_64/kit/python/python.exe",
+
+  // ---- Pylance / ms-python 链路（若启用 Pylance 时生效）----
+  "python.analysis.stubPath": "D:/wk/dev/nv/isaac-sim-standalone-6.2.0-windows-x86_64/typings",
+  "python.analysis.extraPaths": [
+    // 本扩展根：让 `import isaacsim_playgroud` 可解析
+    "${workspaceFolder}/src/isaacsim_playgroud_service/kitside/exts/isaacsim.playgroud",
+    // Isaac Sim 类型存根（omni / pxr / carb / isaacsim ...）
+    "D:/wk/dev/nv/isaac-sim-standalone-6.2.0-windows-x86_64/typings",
+    // Isaac 自带 numpy 等预捆绑依赖（版本与 Kit Python 对齐）
+    "D:/wk/dev/nv/isaac-sim-standalone-6.2.0-windows-x86_64/extscache/omni.kit.pip_archive-0.0.0+187cf21b.wx64.cp312/pip_prebundle",
+    "D:/wk/dev/nv/isaac-sim-standalone-6.2.0-windows-x86_64/kit/python/Lib/site-packages",
+    "D:/wk/dev/nv/isaac-sim-standalone-6.2.0-windows-x86_64/kit/kernel/py",
+    "D:/wk/dev/nv/isaac-sim-standalone-6.2.0-windows-x86_64/kit/plugins/bindings-python",
+    "D:/wk/dev/nv/isaac-sim-standalone-6.2.0-windows-x86_64/exts",
+    "D:/wk/dev/nv/isaac-sim-standalone-6.2.0-windows-x86_64/extscache"
+  ],
+
+  // ---- BasedPyright（当前工作区实际安装的语言服务器）----
+  // 与上面的 extraPaths 保持同步；BasedPyright 不读取 python.analysis.* 键。
+  "basedpyright.analysis.stubPath": "D:/wk/dev/nv/isaac-sim-standalone-6.2.0-windows-x86_64/typings",
+  "basedpyright.analysis.extraPaths": [
+    "${workspaceFolder}/src/isaacsim_playgroud_service/kitside/exts/isaacsim.playgroud",
+    "D:/wk/dev/nv/isaac-sim-standalone-6.2.0-windows-x86_64/typings",
+    "D:/wk/dev/nv/isaac-sim-standalone-6.2.0-windows-x86_64/extscache/omni.kit.pip_archive-0.0.0+187cf21b.wx64.cp312/pip_prebundle",
+    "D:/wk/dev/nv/isaac-sim-standalone-6.2.0-windows-x86_64/kit/python/Lib/site-packages",
+    "D:/wk/dev/nv/isaac-sim-standalone-6.2.0-windows-x86_64/kit/kernel/py",
+    "D:/wk/dev/nv/isaac-sim-standalone-6.2.0-windows-x86_64/kit/plugins/bindings-python",
+    "D:/wk/dev/nv/isaac-sim-standalone-6.2.0-windows-x86_64/exts",
+    "D:/wk/dev/nv/isaac-sim-standalone-6.2.0-windows-x86_64/extscache"
+  ],
+  // 存量代码尚未达到 strict；standard 保留未解析属性/导入等关键检查，
+  // 不启用 basedpyright 的全量隐式 Any 告警。清理完可上调为 "strict"。
+  "basedpyright.analysis.typeCheckingMode": "standard",
+  "basedpyright.analysis.diagnosticMode": "openFilesOnly",
+
+  "files.watcherExclude": {
+    "**/.venv/**": true,
+    "**/node_modules/**": true
+  }
+}
