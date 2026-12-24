@@ -175,6 +175,7 @@ export function useCameraPreview(sessionId: Ref<string>) {
   let statsBusy = false
   let statsTimer: number | undefined
   let fallbackTimer: number | undefined
+  let lastLoadCamerasAt = 0
 
   function setFrameRef(camera: string, el: unknown): void {
     if (el instanceof HTMLElement) frameRefs.set(camera, el)
@@ -248,10 +249,13 @@ export function useCameraPreview(sessionId: Ref<string>) {
         entry.active = true
         entry.retryDelay = 1500
         modes[camera] = 'webrtc'
+        // 视频开始播放时 ready 由 <video> @playing 事件置 true；这里先保持 false 直到首帧
+        ready[camera] = false
         attachVideo(camera, stream)
       } else if (state === 'failed' || state === 'disconnected') {
         entry.active = false
         modes[camera] = 'jpeg'
+        ready[camera] = false
         scheduleWebrtcRetry(camera, entry, gen)
       }
     }
@@ -408,6 +412,12 @@ export function useCameraPreview(sessionId: Ref<string>) {
       refreshPending = true
       return
     }
+    // 防抖：距上次成功 loadCameras 不足 2 秒则跳过，避免频繁重建 WebRTC 连接
+    const now = performance.now()
+    if (now - lastLoadCamerasAt < 2000) {
+      return
+    }
+    lastLoadCamerasAt = now
     const gen = generation
     refreshBusy = true
     loading.value = true
@@ -430,6 +440,12 @@ export function useCameraPreview(sessionId: Ref<string>) {
       for (const camera of list) {
         if (!(camera in modes)) modes[camera] = 'jpeg'
         if (!(camera in ready)) ready[camera] = false
+      }
+      // 主视角占位卡片：若 Kit 尚未上报 viewport/auto_view，给初始 JPEG 模式而非卡在 connecting
+      const mainId = mainCameraId.value
+      if (!list.includes(mainId)) {
+        if (!(mainId in modes)) modes[mainId] = 'jpeg'
+        if (!(mainId in ready)) ready[mainId] = false
       }
       await nextTick()
       if (gen !== generation || sessionId.value !== sid) return
@@ -709,6 +725,7 @@ export function useCameraPreview(sessionId: Ref<string>) {
     statsRows.value = []
     fps.value = 30
     error.value = ''
+    lastLoadCamerasAt = 0
   }
 
   watch(
@@ -726,9 +743,10 @@ export function useCameraPreview(sessionId: Ref<string>) {
       const sid = sessionId.value
       if (!sid) return
       if (realtime.framesSessionId && realtime.framesSessionId !== sid) return
-      const allWebrtc =
-        cameras.value.length > 0 && cameras.value.every((camera) => streams.get(camera)?.active)
-      if (allWebrtc) return
+      // 仅当存在未连接的相机且列表有变化时才重建，避免每帧 framesTick 触发全量刷新
+      const hasInactive = cameras.value.some((camera) => !streams.get(camera)?.active)
+      if (!hasInactive) return
+      // 防抖：距上次 loadCameras 至少 2 秒才再次执行，避免频繁重建 WebRTC
       void loadCameras()
     },
   )

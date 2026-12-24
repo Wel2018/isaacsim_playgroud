@@ -758,14 +758,18 @@ function onDocumentKeydown(event: KeyboardEvent): void {
                     autoplay
                     playsinline
                     muted
+                    @playing="ready[name] = true"
+                    @waiting="ready[name] = false"
                   />
                   <div v-if="!ready[name]" class="camera-placeholder">
                     {{
-                      modes[name] === 'connecting' || modes[name] === 'webrtc'
+                      modes[name] === 'connecting'
                         ? 'WebRTC 连接中…'
-                        : isMainCamera(name)
-                          ? '等待主视角画面…'
-                          : '等待相机帧…'
+                        : modes[name] === 'webrtc'
+                          ? '等待视频流…'
+                          : isMainCamera(name)
+                            ? '等待主视角画面…'
+                            : '等待相机帧…'
                     }}
                   </div>
                   <div v-if="isMainCamera(name)" class="camera-hint">
@@ -779,10 +783,16 @@ function onDocumentKeydown(event: KeyboardEvent): void {
             </div>
           </template>
           <div v-if="statsRows.length" class="camera-stats">
-            <div v-for="row in statsRows" :key="row.camera">
-              {{ row.camera }} · {{ row.mode }} ·
-              <span v-for="item in row.items" :key="item.label"
-                >{{ item.label }} {{ item.value }} /
+            <div v-for="row in statsRows" :key="row.camera" class="camera-stat-row">
+              <span class="stat-camera" :title="row.camera">{{ row.camera }}</span>
+              <span class="stat-mode" :class="row.fallback ? 'is-jpeg' : 'is-webrtc'">
+                {{ row.mode }}
+              </span>
+              <span class="stat-items">
+                <span v-for="item in row.items" :key="item.label" class="stat-item" :title="item.title">
+                  <span class="stat-label">{{ item.label }}</span>
+                  <span class="stat-value">{{ item.value }}</span>
+                </span>
               </span>
             </div>
           </div>
@@ -1447,12 +1457,78 @@ function onDocumentKeydown(event: KeyboardEvent): void {
   justify-content: center;
   color: #9aa5b4;
   font-size: 12px;
+  /* 不拦截鼠标事件，确保 WebRTC 连接中也能拖动主视角 */
+  pointer-events: none;
 }
 
 .camera-stats {
-  margin-top: 2px;
+  margin-top: 4px;
   color: var(--text-muted);
   font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.camera-stat-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding: 2px 0;
+  line-height: 1.7;
+}
+
+.stat-camera {
+  flex: 0 0 auto;
+  width: 110px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stat-mode {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.stat-mode.is-webrtc {
+  background: rgba(34, 197, 94, 0.14);
+  color: #16a34a;
+}
+
+.stat-mode.is-jpeg {
+  background: rgba(245, 158, 11, 0.14);
+  color: #d97706;
+}
+
+.stat-items {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  min-width: 0;
+}
+
+.stat-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.stat-label {
+  color: var(--text-muted);
+  opacity: 0.85;
+}
+
+.stat-value {
+  color: var(--text);
+  font-weight: 500;
 }
 
 .empty-state.sm {
@@ -1592,6 +1668,13 @@ details summary {
   .camera-grid-strip .camera-frame {
     aspect-ratio: 16 / 10;
     height: auto;
+  }
+
+  /* 窄屏下相机名缩短为自适应宽度，指标自动换行 */
+  .stat-camera {
+    width: auto;
+    min-width: 72px;
+    max-width: 140px;
   }
 }
 </style>
